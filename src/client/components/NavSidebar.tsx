@@ -163,6 +163,11 @@ export const NavSidebar: React.FC<Props> = ({
                 <option value="SF_ECP">SF ECP</option>
                 <option value="SF_TIME_OFF">Time Off</option>
                 <option value="SF_TIME_TRACKING">Time Tracking</option>
+                <option value="SAP_FI">SAP FI</option>
+                <option value="SAP_CO">SAP CO</option>
+                <option value="SAP_MM">SAP MM</option>
+                <option value="SAP_SD">SAP SD</option>
+                <option value="SAP_OTHER">Otro SAP</option>
               </select>
             </div>
 

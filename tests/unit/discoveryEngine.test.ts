@@ -189,4 +189,19 @@ describe('Motor Determinístico de Discovery', () => {
     );
     expect(h1).not.toBe(h2);
   });
+
+  it('soporta módulos FI, CO, MM y SD con clasificación, catálogo Fit-to-Standard e impacto específico', () => {
+    expect(detectDomainPattern('Necesitamos una sustitución contable en OB28 para derivar el centro de beneficio en asientos')).toBe('fi_accounting');
+    expect(detectDomainPattern('Queremos un programa Z para prorratear costos entre centros de costo en lugar de KSV5')).toBe('co_controlling');
+    expect(detectDomainPattern('Necesitamos estrategia de liberación para pedidos de compra ME21N y órdenes de compra')).toBe('mm_procurement');
+    expect(detectDomainPattern('Queremos configurar un descuento escalonado con condición de precio VK11 en pedidos de venta VA01')).toBe('sd_sales');
+
+    const fiCase = makeBaseCase();
+    fiCase.context.module = 'SAP_FI';
+    fiCase.requirementRaw = 'Validación contable en asientos FB60 y pagos automáticos F110 DMEE';
+    const fiKb = matchKnowledgeCatalog(fiCase, INITIAL_KNOWLEDGE_CATALOG);
+    expect(fiKb.some((k) => k.module === 'SAP_FI')).toBe(true);
+    const fiImpact = analyzeImpact(fiCase, []);
+    expect(fiImpact.payrollImpact).toContain('No aplica impacto en cálculo de nómina');
+  });
 });

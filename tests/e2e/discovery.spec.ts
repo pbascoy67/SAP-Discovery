@@ -26,7 +26,7 @@ test.describe('FDE SAP Discovery Intelligence 2.0 — E2E Críticos, Negativos y
     await page.getByLabel('Objetivo de negocio (opcional, editable luego)').fill('Controlar horas extra');
     await page.getByTestId('submit-new-case').click();
 
-    await expect(page.getByRole('heading', { name: 'Caso E2E 2.0 Redondeo' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Caso E2E 2.0 Redondeo' })).toBeVisible();
 
     // 3. Verificar bloqueo en Specification Studio y UAT Intelligence antes de entrevista
     await page.getByTestId('studio-tab-spec').click();

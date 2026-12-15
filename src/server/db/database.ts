@@ -6,8 +6,9 @@ let dbInstance: DatabaseSync | null = null;
 let currentDbPath: string | null = null;
 
 export function getDatabase(dbPathOverride?: string): DatabaseSync {
+  const defaultPath = process.env.VERCEL ? '/tmp/fde-discovery.db' : './data/fde-discovery.db';
   const targetPath = path.resolve(
-    dbPathOverride || process.env.DB_PATH || './data/fde-discovery.db'
+    dbPathOverride || process.env.DB_PATH || defaultPath
   );
 
   if (dbInstance && currentDbPath === targetPath) {
@@ -158,6 +159,29 @@ function initSchema(db: DatabaseSync): void {
       steps_json TEXT NOT NULL,
       expected_result TEXT NOT NULL,
       generated_at TEXT NOT NULL,
+      FOREIGN KEY (case_id) REFERENCES cases(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_operation_logs (
+      id TEXT PRIMARY KEY,
+      case_id TEXT,
+      operation_type TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      mode_used TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      tokens_total INTEGER,
+      status TEXT NOT NULL,
+      error_message TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS case_ai_state (
+      case_id TEXT PRIMARY KEY,
+      dynamic_questions_json TEXT,
+      ai_diagnosis_json TEXT,
+      ai_spec_json TEXT,
+      updated_at TEXT NOT NULL,
       FOREIGN KEY (case_id) REFERENCES cases(id) ON DELETE CASCADE
     );
   `);

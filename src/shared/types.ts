@@ -13,6 +13,10 @@ export type SapModule =
   | 'SF_ECP'
   | 'SF_TIME_OFF'
   | 'SF_TIME_TRACKING'
+  | 'SAP_FI'
+  | 'SAP_CO'
+  | 'SAP_MM'
+  | 'SAP_SD'
   | 'SAP_OTHER';
 
 export type VerificationStatus = 'verified' | 'inferred' | 'unverified';
@@ -268,18 +272,39 @@ export interface CaseDetailResponse {
   specUnlocked: boolean;
 }
 
+export type AIProviderId =
+  | 'demo'
+  | 'gemini'
+  | 'groq'
+  | 'grok'
+  | 'openrouter'
+  | 'openai_compatible';
+
 export interface AIProviderStatus {
-  mode: 'demo' | 'live';
+  mode: 'demo' | 'live' | 'fallback';
+  enabled: boolean;
+  provider: AIProviderId;
   providerName: string;
-  isLiveConfigured: boolean;
+  model: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  configuredProviders: AIProviderId[];
+  connectionVerified: boolean;
+  lastTestedAt: string | null;
   fallbackActive: boolean;
   lastFallbackReason: string | null;
 }
 
-export interface FdeIntegrationAdapterStatus {
+export interface AIOperationLog {
   id: string;
-  name: string;
-  status: 'NOT CONNECTED';
-  description: string;
-  exportContract: string;
+  caseId: string | null;
+  operationType: string;
+  provider: string;
+  model: string;
+  modeUsed: 'demo' | 'live' | 'fallback';
+  durationMs: number;
+  tokensTotal: number | null;
+  status: 'success' | 'fallback' | 'error';
+  errorMessage: string | null;
+  createdAt: string;
 }

@@ -103,3 +103,165 @@ export function exportUatCsv(detail: CaseDetailResponse): string {
   const csvContent = [header, ...rows].join('\n');
   return `\uFEFF${csvContent}`;
 }
+
+export function renderFunctionalDocumentFromTemplate(
+  detail: CaseDetailResponse,
+  templateContent: string,
+  exclusions = 'No incluye desarrollos fuera del módulo confirmado ni modificaciones a períodos de nómina cerrados sin autorización expresa de Payroll y Auditoría.'
+): string {
+  if (!detail.specUnlocked || !detail.functionalSpec) {
+    throw new Error('El documento funcional está bloqueado hasta que exista aprobación humana vigente.');
+  }
+  const spec = detail.functionalSpec;
+  const wricefClass =
+    spec.selectedAlternative.category === 'standard_config'
+      ? 'C — Configuración Estándar SAP (Fit-to-Standard)'
+      : spec.selectedAlternative.category === 'extension_z'
+        ? 'E / R — Extensibilidad / Desarrollo Z (WRICEF)'
+        : 'B — Rediseño de Proceso';
+
+  const rulesText = spec.functionalRules.map((r, i) => `| RN-${String(i + 1).padStart(2, '0')} | ${r} |`).join('\n');
+  const controlsText = spec.exceptionsAndControls.map((c) => `- ${c}`).join('\n');
+  const alternativesTable = detail.alternatives
+    .map(
+      (a) =>
+        `| ${a.code} | ${a.category} | ${a.title} | ${a.impactLevel.toUpperCase()} | ${a.effortQualitative} | ${a.code === spec.selectedAlternative.code ? '**SELECCIONADA**' : 'Descartada'} |`
+    )
+    .join('\n');
+  const knowledgeRefs = detail.matchedKnowledge.length
+    ? detail.matchedKnowledge
+        .map(
+          (k) =>
+            `- **[${k.code}] (${k.verificationStatus.toUpperCase()})** ${k.title} — ${k.standardCapability} _(Objetos: ${k.imgObjects.join(', ') || 'Por validar'} | Fuente: ${k.sourceTitle})_`
+        )
+        .join('\n')
+    : '- Sin referencias de catálogo vinculadas; validar objetos IMG en ambiente DEV.';
+  const assumptionsText = detail.findings
+    .filter((f) => f.kind === 'assumption')
+    .map((f) => `- **[${f.code}]** ${f.title}: ${f.description}`)
+    .join('\n') || '- Sin supuestos adicionales registrados.';
+  const dependenciesText =
+    [
+      ...detail.impact.functionalDependencies.map((d) => `- Dependencia: ${d}`),
+      ...detail.caseRecord.context.unknowns.map((u) => `- Incógnita a confirmar: ${u}`)
+    ].join('\n') || '- Sin dependencias bloqueantes pendientes.';
+  const rtmTable = spec.traceabilityMatrix
+    .map(
+      (r) =>
+        `| ${r.reqId} | ${r.findingCodes.join(', ') || '—'} | ${r.evidenceCodes.join(', ') || '—'} | ${r.altCode} | ${r.uatCodes.join(', ') || '—'} |`
+    )
+    .join('\n');
+
+  const uatText = detail.uatScenarios
+    .map(
+      (u) =>
+        `### ${u.code} (${u.scenarioType.toUpperCase()}) — ${u.title}\n` +
+        `- **Trazabilidad**: ${u.traceReqId} | ${u.traceAltId} | ${u.traceFindingId}\n` +
+        `- **Precondiciones**: ${u.preconditions}\n` +
+        `- **Pasos**:\n${u.steps.map((s, idx) => `  ${idx + 1}. ${s}`).join('\n')}\n` +
+        `- **Resultado esperado**: ${u.expectedResult}`
+    )
+    .join('\n\n');
+
+  const impactSummary =
+    `- **Nómina (PY)**: ${detail.impact.payrollImpact}\n` +
+    `- **Retroactividad**: ${detail.impact.retroactivityImpact}\n` +
+    `- **Integración EC–ECP**: ${detail.impact.ecEcpIntegration}\n` +
+    `- **Cumplimiento local**: ${detail.impact.countryCompliance}\n` +
+    `- **Revisiones especializadas**: ${detail.impact.specialistReviewsRequired.join(', ')}`;
+
+  const replacements: Record<string, string> = {
+    '{{CASE_CODE}}': detail.caseRecord.code,
+    '{{SPEC_CODE}}': `FS-${detail.caseRecord.code}`,
+    '{{TITLE}}': detail.caseRecord.title,
+    '{{REQUIREMENT}}': detail.caseRecord.requirementRaw,
+    '{{OBJECTIVE}}': detail.caseRecord.businessGoal || 'No especificado',
+    '{{BUSINESS_NEED}}': spec.businessNeed,
+    '{{PRODUCT}}': detail.caseRecord.context.product,
+    '{{RELEASE}}': detail.caseRecord.context.release || 'Por confirmar',
+    '{{COUNTRY}}': detail.caseRecord.context.country || 'No especificado',
+    '{{MODULE}}': detail.caseRecord.context.module,
+    '{{WRICEF_CLASS}}': wricefClass,
+    '{{SCOPE}}': detail.caseRecord.context.scope || 'Definido en contexto',
+    '{{EXCLUSIONS}}': exclusions,
+    '{{SOLUTION_CODE}}': spec.selectedAlternative.code,
+    '{{SOLUTION_TITLE}}': spec.selectedAlternative.title,
+    '{{SOLUTION_SUMMARY}}': spec.selectedAlternative.summary,
+    '{{ALTERNATIVES_TABLE}}': alternativesTable,
+    '{{KNOWLEDGE_REFS}}': knowledgeRefs,
+    '{{FUNCTIONAL_RULES}}': rulesText,
+    '{{CONTROLS}}': controlsText,
+    '{{IMPACT_SUMMARY}}': impactSummary,
+    '{{ASSUMPTIONS}}': assumptionsText,
+    '{{DEPENDENCIES}}': dependenciesText,
+    '{{RTM_TABLE}}': rtmTable,
+    '{{UAT_CASES}}': uatText,
+    '{{APPROVED_BY}}': spec.approvedBy,
+    '{{APPROVED_AT}}': spec.approvedAt
+  };
+
+  let output = templateContent;
+  for (const [token, val] of Object.entries(replacements)) {
+    output = output.replaceAll(token, val);
+  }
+  return output;
+}
+
+export const DEFAULT_FUNCTIONAL_SPEC_TEMPLATE = `# Especificación Funcional SAP (WRICEF) — {{SPEC_CODE}}
+**Título**: {{TITLE}}
+**Módulo / Producto**: {{MODULE}} · {{PRODUCT}} ({{RELEASE}}) · **País**: {{COUNTRY}}
+**Clasificación WRICEF**: {{WRICEF_CLASS}}
+**Estado**: APROBADO VIGENTE · **Aprobado por**: {{APPROVED_BY}} · **Fecha**: {{APPROVED_AT}}
+
+---
+
+## 1. Resumen Ejecutivo y Contexto de Negocio
+- **Requerimiento solicitado (Y)**: {{REQUIREMENT}}
+- **Objetivo de negocio**: {{OBJECTIVE}}
+- **Necesidad real validada (X)**: {{BUSINESS_NEED}}
+- **Alcance (In-Scope)**: {{SCOPE}}
+- **Exclusiones (Out-of-Scope)**: {{EXCLUSIONS}}
+
+## 2. Arquitectura Funcional y Decisión Fit-to-Standard
+### 2.1 Solución Aprobada ({{SOLUTION_CODE}}) — {{SOLUTION_TITLE}}
+{{SOLUTION_SUMMARY}}
+
+### 2.2 Comparativa de Alternativas Evaluadas
+| Código | Categoría | Alternativa | Impacto | Esfuerzo | Estado |
+| --- | --- | --- | --- | --- | --- |
+{{ALTERNATIVES_TABLE}}
+
+### 2.3 Objetos SAP y Fuentes de Conocimiento
+{{KNOWLEDGE_REFS}}
+
+## 3. Diseño Funcional Detallado y Reglas de Negocio
+### 3.1 Reglas de Negocio
+| ID | Regla Funcional |
+| --- | --- |
+{{FUNCTIONAL_RULES}}
+
+### 3.2 Controles, Excepciones y Manejo de Errores
+{{CONTROLS}}
+
+### 3.3 Análisis de Impacto (Nómina, Retroactividad e Integración)
+{{IMPACT_SUMMARY}}
+
+## 4. Seguridad, Autorizaciones y Cumplimiento
+- Validar roles y objetos de autorización SAP (P_ORGIN / P_PERNR / SuccessFactors RBP) previo al pase a QA.
+- Mantener trazabilidad y log de auditoría sobre cambios de parametrización y datos maestros.
+
+## 5. Supuestos y Dependencias
+### 5.1 Supuestos
+{{ASSUMPTIONS}}
+
+### 5.2 Dependencias e Incógnitas
+{{DEPENDENCIES}}
+
+## 6. Matriz de Trazabilidad (RTM)
+| REQ ID | Hallazgos | Evidencias | Alternativa | Escenarios UAT |
+| --- | --- | --- | --- | --- |
+{{RTM_TABLE}}
+
+## 7. Casos de Uso y Escenarios de Prueba UAT
+{{UAT_CASES}}
+`;

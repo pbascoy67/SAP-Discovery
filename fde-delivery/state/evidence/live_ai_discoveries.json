@@ -1,0 +1,320 @@
+{
+  "report": [
+    {
+      "scenario": "CASO A (SF Time Tracking)",
+      "code": "REQ-013",
+      "usedLiveAI": true,
+      "stepsExecuted": [
+        "XY_INTERPRETATION (LIVE)"
+      ],
+      "xProblem": "Necesidad de aplicar reglas de redondeo (tolerancias) sobre las fichadas brutas de los empleados en planta bajo legislación laboral de Argentina, controlando el cálculo de horas extra sin perder ni sobreescribir la traza del marcaje original del reloj.",
+      "dynamicQuestions": [],
+      "recommendedAlt": "Configuración estándar de reglas de redondeo y tolerancias (V_T559R / T555Z / TM00-TM04)",
+      "specTitle": "Especificación Funcional (IA Verificada) — LIVE2 A: Redondeo de fichadas en SF Time Tracking",
+      "uatCount": 3,
+      "uatTitles": [
+        "Redondeo de entrada dentro de tolerancia estándar",
+        "Fichada fuera del rango de tolerancia superior",
+        "Evaluación retroactiva con impacto en saldos históricos"
+      ]
+    },
+    {
+      "scenario": "CASO B (EC -> ECP CECO)",
+      "code": "REQ-014",
+      "usedLiveAI": true,
+      "stepsExecuted": [
+        "ALTERNATIVES_AND_IMPACT (LIVE)"
+      ],
+      "xProblem": "desalineación o fallo de imputación contable de Centros de Costo entre Employee Central y Employee Central Payroll.",
+      "dynamicQuestions": [],
+      "recommendedAlt": "Solución Fit-to-Standard mediante configuración IMG / transacciones estándar",
+      "specTitle": "Especificación Funcional (IA Verificada) — LIVE2 B: Replicación de Centros de Costo EC a ECP",
+      "uatCount": 3,
+      "uatTitles": [
+        "Replicación exitosa de centro de costo modificado",
+        "Fallo de replicación por falta de mapeo en tabla PAOCFEC_KMAPCOSC",
+        "Replicación con impacto en periodo de nómina cerrado (Retroactividad)"
+      ]
+    },
+    {
+      "scenario": "CASO C (Payroll Bono Z)",
+      "code": "REQ-015",
+      "usedLiveAI": true,
+      "stepsExecuted": [
+        "ALTERNATIVES_AND_IMPACT (LIVE)"
+      ],
+      "xProblem": "necesidad de liquidar un concepto salarial (bono/adicional) verificando cobertura de modelos estándar en T512W / IT0015 antes de construir un programa o CC-nómina Z.",
+      "dynamicQuestions": [],
+      "recommendedAlt": "Copia de CC-nómina modelo estándar (OH11/PU30) en T512W + carga en IT0015",
+      "specTitle": "Especificación Funcional — LIVE2 C: Programa Z para liquidar bono extraordinario",
+      "uatCount": 3,
+      "uatTitles": [
+        "Escenario positivo principal — Validación de flujo estándar configurado",
+        "Escenario negativo — Datos incompletos, fuera de rango o sin vigencia",
+        "Escenario de excepción y retroactividad / nómina"
+      ]
+    }
+  ],
+  "recentLogs": [
+    {
+      "id": "f99908a3-81fe-432d-a1b8-c8e00d92560e",
+      "caseId": "e5572909-0229-4183-b8e4-7035a03ec526",
+      "operationType": "SPEC_AND_UAT_GENERATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 6602,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:22:09.749Z"
+    },
+    {
+      "id": "ab47fdec-2449-44bd-8612-135ac7d1eded",
+      "caseId": "e5572909-0229-4183-b8e4-7035a03ec526",
+      "operationType": "ALTERNATIVES_AND_IMPACT",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 5339,
+      "tokensTotal": 2237,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:22:02.956Z"
+    },
+    {
+      "id": "1e16bfaf-4135-4de1-8253-70fa3c69df70",
+      "caseId": "e5572909-0229-4183-b8e4-7035a03ec526",
+      "operationType": "ADAPTIVE_INTERVIEW",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 12005,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Timeout tras 12000 ms al consultar proveedor IA",
+      "createdAt": "2026-12-15T14:21:57.611Z"
+    },
+    {
+      "id": "416c7309-cec6-4ffa-aa3a-40c1709ac32e",
+      "caseId": "e5572909-0229-4183-b8e4-7035a03ec526",
+      "operationType": "XY_INTERPRETATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 3119,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:21:45.600Z"
+    },
+    {
+      "id": "cb78fc5f-cb51-4b41-a8d4-d6cf2db459c1",
+      "caseId": "b684a63c-6d35-4bbe-a29b-12c73a1fef27",
+      "operationType": "SPEC_AND_UAT_GENERATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 5184,
+      "tokensTotal": 1818,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:21:42.398Z"
+    },
+    {
+      "id": "f051b07d-12c6-4977-ba30-0c9b385f2f25",
+      "caseId": "b684a63c-6d35-4bbe-a29b-12c73a1fef27",
+      "operationType": "ALTERNATIVES_AND_IMPACT",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 4790,
+      "tokensTotal": 2092,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:21:37.048Z"
+    },
+    {
+      "id": "884a86ca-48c2-4013-877e-79ec2fee3c97",
+      "caseId": "b684a63c-6d35-4bbe-a29b-12c73a1fef27",
+      "operationType": "ADAPTIVE_INTERVIEW",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 3669,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:21:32.251Z"
+    },
+    {
+      "id": "9adcdf75-b2a2-43d7-bf58-2007adc4f85b",
+      "caseId": "b684a63c-6d35-4bbe-a29b-12c73a1fef27",
+      "operationType": "XY_INTERPRETATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 12016,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Timeout tras 12000 ms al consultar proveedor IA",
+      "createdAt": "2026-12-15T14:21:28.577Z"
+    },
+    {
+      "id": "a6e8636c-b525-444f-ac14-9ad18b947b5a",
+      "caseId": "b3406f0d-4119-4822-b9be-507abbd421dd",
+      "operationType": "SPEC_AND_UAT_GENERATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 6077,
+      "tokensTotal": 1897,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:21:16.499Z"
+    },
+    {
+      "id": "252c3640-9ce5-489d-bfed-8ff2984d8610",
+      "caseId": "b3406f0d-4119-4822-b9be-507abbd421dd",
+      "operationType": "ALTERNATIVES_AND_IMPACT",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 3943,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:21:10.217Z"
+    },
+    {
+      "id": "a33b5627-82e5-419c-a5c6-ffb68db5ffc1",
+      "caseId": "b3406f0d-4119-4822-b9be-507abbd421dd",
+      "operationType": "ADAPTIVE_INTERVIEW",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 3601,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:21:06.268Z"
+    },
+    {
+      "id": "0b6ab312-f93c-44b9-accf-e9d9030dfdaf",
+      "caseId": "b3406f0d-4119-4822-b9be-507abbd421dd",
+      "operationType": "XY_INTERPRETATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 2041,
+      "tokensTotal": 603,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:21:02.660Z"
+    },
+    {
+      "id": "df546b50-1917-4353-aab5-4a943a4cd446",
+      "caseId": null,
+      "operationType": "CONNECTION_TEST",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "live",
+      "durationMs": 891,
+      "tokensTotal": 27,
+      "status": "success",
+      "errorMessage": null,
+      "createdAt": "2026-12-15T14:21:00.519Z"
+    },
+    {
+      "id": "feab5203-b975-4697-b5f6-dd23212acd0d",
+      "caseId": "febee102-c9db-4b19-ba40-b77ef04e52f6",
+      "operationType": "SPEC_AND_UAT_GENERATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 9538,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"expected\": \"array\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"steps\"\n    ],\n    \"message\": \"Invalid input: expected array, received undefined\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"expected\": \"array\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"steps\"\n    ],\n    \"message\": \"Invalid input: expected array, received undefined\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"expected\": \"array\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"steps\"\n    ],\n    \"message\": \"Invalid input: expected array, received undefined\"\n  }\n]",
+      "createdAt": "2026-12-15T14:19:05.173Z"
+    },
+    {
+      "id": "bf12b44d-057c-433c-8c7e-dbbaca8bac21",
+      "caseId": "febee102-c9db-4b19-ba40-b77ef04e52f6",
+      "operationType": "ALTERNATIVES_AND_IMPACT",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 802,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:18:55.486Z"
+    },
+    {
+      "id": "1a4a90eb-0c9c-42f8-bd27-7dbf7c4a5505",
+      "caseId": "febee102-c9db-4b19-ba40-b77ef04e52f6",
+      "operationType": "ADAPTIVE_INTERVIEW",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 856,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:18:54.680Z"
+    },
+    {
+      "id": "ef95792c-c000-4551-92d2-8d26ef9b5e7f",
+      "caseId": "febee102-c9db-4b19-ba40-b77ef04e52f6",
+      "operationType": "XY_INTERPRETATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 1384,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:18:53.817Z"
+    },
+    {
+      "id": "e1bde159-81fc-4f15-95ba-3115163c9963",
+      "caseId": "25591784-7fef-426b-8786-b03d6ef4ff75",
+      "operationType": "SPEC_AND_UAT_GENERATION",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 3780,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: [\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"functionalRules\",\n      0\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"functionalRules\",\n      1\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"functionalRules\",\n      2\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"exceptionsAndControls\",\n      0\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"exceptionsAndControls\",\n      1\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"exceptionsAndControls\",\n      2\n    ],\n    \"message\": \"Invalid input: expected string, received object\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"code\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      0,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"code\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      1,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"code\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  },\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"positive\",\n      \"negative\",\n      \"exception\"\n    ],\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"scenarioType\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"positive\\\"|\\\"negative\\\"|\\\"exception\\\"\"\n  },\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"scenarios\",\n      2,\n      \"preconditions\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]",
+      "createdAt": "2026-12-15T14:18:52.382Z"
+    },
+    {
+      "id": "aa6c9e9f-f109-49ef-9f7f-91ad91f4aa8b",
+      "caseId": "25591784-7fef-426b-8786-b03d6ef4ff75",
+      "operationType": "ALTERNATIVES_AND_IMPACT",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 1145,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:18:48.393Z"
+    },
+    {
+      "id": "4cfb2c82-6011-457b-be90-e9ad2f7ac119",
+      "caseId": "25591784-7fef-426b-8786-b03d6ef4ff75",
+      "operationType": "ADAPTIVE_INTERVIEW",
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "modeUsed": "fallback",
+      "durationMs": 805,
+      "tokensTotal": null,
+      "status": "fallback",
+      "errorMessage": "Error o respuesta inválida del proveedor IA: HTTP 503 del proveedor LLM {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Pl",
+      "createdAt": "2026-12-15T14:18:47.244Z"
+    }
+  ]
+}

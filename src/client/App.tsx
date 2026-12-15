@@ -5,9 +5,9 @@ import {
   BookOpen,
   CheckCircle2,
   Command,
+  Cpu,
   Download,
   Moon,
-  PlugZap,
   Presentation,
   RefreshCw,
   RotateCcw,
@@ -20,7 +20,6 @@ import type {
   AnswerType,
   CaseDetailResponse,
   CaseRecord,
-  FdeIntegrationAdapterStatus,
   InterviewQuestion,
   SapContext,
   SapModule
@@ -47,7 +46,6 @@ export default function App() {
   const [assistantCollapsed, setAssistantCollapsed] = useState(false);
 
   const [aiStatus, setAiStatus] = useState<AIProviderStatus | null>(null);
-  const [integrations, setIntegrations] = useState<FdeIntegrationAdapterStatus[]>([]);
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<CaseDetailResponse | null>(null);
@@ -116,7 +114,6 @@ export default function App() {
         api.listCases({ search, status: statusFilter, module: moduleFilter, includeArchived })
       ]);
       setAiStatus(statusRes.ai);
-      setIntegrations(statusRes.integrations);
       setCases(casesRes.cases);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error cargando workspace');
@@ -183,6 +180,10 @@ export default function App() {
       SF_TIME_OFF: 'SAP SuccessFactors Time Off',
       SF_ECP: 'SuccessFactors EC + Employee Central Payroll',
       SF_EC: 'SAP SuccessFactors Employee Central',
+      SAP_FI: 'SAP S/4HANA Finance (FI)',
+      SAP_CO: 'SAP S/4HANA Controlling (CO)',
+      SAP_MM: 'SAP S/4HANA Materials Management (MM)',
+      SAP_SD: 'SAP S/4HANA Sales & Distribution (SD)',
       SAP_OTHER: 'SAP S/4HANA'
     };
     const created = await api.createCase({
@@ -202,10 +203,15 @@ export default function App() {
         unknowns: []
       }
     });
-    await refreshAll(created);
-    setSelectedId(created.caseRecord.id);
+    let finalDetail = created;
+    if (aiStatus?.mode === 'live') {
+      const aiRun = await api.runAiDiscovery(created.caseRecord.id).catch(() => null);
+      if (aiRun?.detail) finalDetail = aiRun.detail;
+    }
+    await refreshAll(finalDetail);
+    setSelectedId(finalDetail.caseRecord.id);
     setStudioTab('discovery');
-    showToast(`Discovery ${created.caseRecord.code} iniciado.`);
+    showToast(`Discovery ${finalDetail.caseRecord.code} iniciado.`);
   };
 
   const handleSaveXy = async () => {
@@ -314,14 +320,34 @@ export default function App() {
     showToast(res.message);
   };
 
-  const handleAiEnrich = async () => {
+  const [aiRunning, setAiRunning] = useState(false);
+
+  const handleRunAiDiscovery = async () => {
     if (!detail) return;
+    setAiRunning(true);
     try {
-      const outcome = await api.enrichWithAi(detail.caseRecord.id);
-      setAiResult(outcome);
+      const res = await api.runAiDiscovery(detail.caseRecord.id);
+      await refreshAll(res.detail);
+      const st = await api.getAiConfig();
+      setAiStatus(st.status);
+      if (res.usedLiveAI) {
+        showToast(`Discovery IA ejecutado (${res.stepsExecuted.join(', ')}).`);
+      } else {
+        showToast(
+          res.fallbackReason
+            ? `Fallback determinístico activado: ${res.fallbackReason}`
+            : 'Motor determinístico DEMO activo (sin IA LIVE verificada).'
+        );
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error en adaptador IA');
+      setErrorMsg(err instanceof Error ? err.message : 'Error ejecutando Discovery IA');
+    } finally {
+      setAiRunning(false);
     }
+  };
+
+  const handleAiEnrich = async () => {
+    await handleRunAiDiscovery();
   };
 
   const answerMap = new Map(detail?.answers.map((a) => [a.questionId, a]) || []);
@@ -362,13 +388,17 @@ export default function App() {
               data-testid="ai-mode-badge"
               className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
                 aiStatus?.mode === 'live'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                  : aiStatus?.mode === 'fallback'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
               }`}
             >
               {aiStatus?.mode === 'live'
-                ? `IA LIVE: ${aiStatus.providerName}`
-                : 'MODO DEMO · Motor Determinístico'}
+                ? `MODO LIVE · ${aiStatus.providerName} (${aiStatus.model})`
+                : aiStatus?.mode === 'fallback'
+                  ? 'MODO FALLBACK · Reglas Determinísticas'
+                  : 'MODO DEMO · Motor Determinístico'}
             </span>
           </div>
 
@@ -392,10 +422,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIntegrationsOpen(true)}
+              data-testid="open-ai-config-btn"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
-              <PlugZap className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Integraciones</span>
+              <Cpu className="w-3.5 h-3.5 text-cyan-600" />
+              <span className="hidden sm:inline">Configuración IA</span>
             </button>
             <a
               href="/api/backup"
@@ -481,7 +512,7 @@ export default function App() {
             ) : (
               <div className="p-4 sm:p-6 space-y-5 max-w-5xl mx-auto">
                 {/* Cabecera del Caso */}
-                <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
+                <div className={`${studioTab === 'spec' ? 'no-print ' : ''}p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4`}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -624,10 +655,12 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleAiEnrich}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-cyan-50 dark:bg-cyan-950/40 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 cursor-pointer"
+                          disabled={aiRunning}
+                          data-testid="run-ai-discovery-btn"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-cyan-50 dark:bg-cyan-950/40 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 cursor-pointer disabled:opacity-50"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          Síntesis Determinística / IA
+                          {aiRunning ? 'Analizando con IA...' : 'Analizar con IA / Motor Híbrido'}
                         </button>
                       </div>
 
@@ -1034,7 +1067,8 @@ export default function App() {
 
       <IntegrationsModal
         open={integrationsOpen}
-        integrations={integrations}
+        aiStatus={aiStatus}
+        onAiStatusUpdated={(st) => setAiStatus(st)}
         onClose={() => setIntegrationsOpen(false)}
       />
 

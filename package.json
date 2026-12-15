@@ -4,13 +4,16 @@
   "private": true,
   "description": "FDE SAP Discovery Intelligence 1.0 — Plataforma local de triaje, Fit-to-Standard y especificación funcional SAP",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "dev:client": "vite",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
-    "start": "node --no-warnings dist-server/server/index.js",
+    "start": "node --no-warnings --use-system-ca dist-server/server/index.js",
     "lint": "eslint src tests",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
@@ -20,6 +23,7 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
+    "docx": "^9.16.2",
     "express": "^5.1.0",
     "helmet": "^8.1.0",
     "lucide-react": "^0.511.0",

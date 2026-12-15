@@ -8,7 +8,6 @@ import type {
   CaseDetailResponse,
   CaseRecord,
   CaseStatus,
-  FdeIntegrationAdapterStatus,
   Finding,
   FunctionalSpec,
   InterviewAnswer,
@@ -18,6 +17,7 @@ import type {
   UatScenario,
   XyAnalysis
 } from '../../shared/types.js';
+import type { HybridAIAdapter } from '../ai/aiAdapter.js';
 import { DEMO_CASE_SEEDS } from '../data/demoCases.js';
 import { INITIAL_KNOWLEDGE_CATALOG } from '../data/knowledgeCatalog.js';
 import {
@@ -34,34 +34,31 @@ import {
 } from '../engine/discoveryEngine.js';
 
 export function seedInitialData(db: DatabaseSync): void {
-  const kbCount = db.prepare('SELECT COUNT(*) as c FROM knowledge_catalog').get() as { c: number };
-  if (kbCount.c === 0) {
-    const insertKb = db.prepare(`
-      INSERT INTO knowledge_catalog (
-        id, code, module, product, release_range, country, topic, title,
-        standard_capability, img_objects_json, verification_status,
-        source_title, source_url, catalog_version, reviewed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const item of INITIAL_KNOWLEDGE_CATALOG) {
-      insertKb.run(
-        item.id,
-        item.code,
-        item.module,
-        item.product,
-        item.releaseRange,
-        item.country,
-        item.topic,
-        item.title,
-        item.standardCapability,
-        JSON.stringify(item.imgObjects),
-        item.verificationStatus,
-        item.sourceTitle,
-        item.sourceUrl,
-        item.catalogVersion,
-        item.reviewedAt
-      );
-    }
+  const insertKb = db.prepare(`
+    INSERT OR IGNORE INTO knowledge_catalog (
+      id, code, module, product, release_range, country, topic, title,
+      standard_capability, img_objects_json, verification_status,
+      source_title, source_url, catalog_version, reviewed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const item of INITIAL_KNOWLEDGE_CATALOG) {
+    insertKb.run(
+      item.id,
+      item.code,
+      item.module,
+      item.product,
+      item.releaseRange,
+      item.country,
+      item.topic,
+      item.title,
+      item.standardCapability,
+      JSON.stringify(item.imgObjects),
+      item.verificationStatus,
+      item.sourceTitle,
+      item.sourceUrl,
+      item.catalogVersion,
+      item.reviewedAt
+    );
   }
 
   const caseCount = db.prepare('SELECT COUNT(*) as c FROM cases').get() as { c: number };
@@ -257,12 +254,14 @@ export function getCaseDetail(db: DatabaseSync, caseId: string): CaseDetailRespo
 
   const caseRecord = mapCaseRow(row);
   const answers = getAnswers(db, caseRecord.id);
-  const questions = buildAdaptiveQuestions(caseRecord, answers);
+  const aiState = getCaseAiState(db, caseRecord.id);
+  const baseQuestions = buildAdaptiveQuestions(caseRecord, answers);
+  const questions = mergeQuestions(baseQuestions, aiState?.dynamicQuestions || []);
   const findings = getFindings(db, caseRecord.id);
   const catalog = listKnowledgeCatalog(db);
   const matchedKnowledge = matchKnowledgeCatalog(caseRecord, catalog);
   const alternatives = getAlternatives(db, caseRecord.id);
-  const impact = analyzeImpact(caseRecord, answers);
+  const impact = aiState?.aiImpact || analyzeImpact(caseRecord, answers);
   const readiness = evaluateReadiness(caseRecord, answers, findings, alternatives);
   const reviews = getReviews(db, caseRecord.id);
   const auditEvents = getAuditEvents(db, caseRecord.id);
@@ -276,9 +275,11 @@ export function getCaseDetail(db: DatabaseSync, caseId: string): CaseDetailRespo
   );
 
   const specUnlocked = Boolean(activeApproval) && caseRecord.status === 'approved';
-  const functionalSpec: FunctionalSpec | null = specUnlocked && activeApproval
-    ? generateUatAndSpec(caseRecord, findings, alternatives, impact, activeApproval).spec
-    : null;
+  const functionalSpec: FunctionalSpec | null =
+    specUnlocked && activeApproval
+      ? aiState?.aiSpec ||
+        generateUatAndSpec(caseRecord, findings, alternatives, impact, activeApproval).spec
+      : null;
 
   return {
     caseRecord,
@@ -451,15 +452,16 @@ export function selectAlternative(
   return getCaseDetail(db, existing.caseRecord.id);
 }
 
-export function submitReview(
+export async function submitReview(
   db: DatabaseSync,
   caseId: string,
   input: {
     reviewerName: string;
     decision: 'approved' | 'rejected' | 'changes_requested';
     comments: string;
-  }
-): CaseDetailResponse {
+  },
+  aiAdapter?: HybridAIAdapter
+): Promise<CaseDetailResponse> {
   const detail = getCaseDetail(db, caseId);
   if (!detail) {
     throw new Error('Caso no encontrado');
@@ -514,16 +516,30 @@ export function submitReview(
   );
 
   if (input.decision === 'approved') {
-    const { scenarios } = generateUatAndSpec(
+    let generated = generateUatAndSpec(
       detail.caseRecord,
       detail.findings,
       detail.alternatives,
       detail.impact,
       review
     );
-    replaceUatScenarios(db, detail.caseRecord.id, scenarios);
+    if (aiAdapter?.isLiveReady()) {
+      const aiRes = await aiAdapter.generateSpecAndUatWithAI(
+        detail.caseRecord,
+        detail.findings,
+        detail.alternatives,
+        detail.impact,
+        review
+      );
+      if (aiRes.ok) {
+        generated = { spec: aiRes.spec, scenarios: aiRes.scenarios };
+        saveCaseAiState(db, detail.caseRecord.id, { aiSpec: aiRes.spec });
+      }
+    }
+    replaceUatScenarios(db, detail.caseRecord.id, generated.scenarios);
   } else {
     db.prepare('DELETE FROM uat_scenarios WHERE case_id = ?').run(detail.caseRecord.id);
+    saveCaseAiState(db, detail.caseRecord.id, { aiSpec: null });
   }
 
   logAuditEvent(db, detail.caseRecord.id, 'REVIEW_SUBMITTED', input.reviewerName, {
@@ -931,46 +947,6 @@ export function restoreWorkspaceBackup(db: DatabaseSync, backup: BackupPayload):
   }
 }
 
-export function getFdeIntegrations(): FdeIntegrationAdapterStatus[] {
-  return [
-    {
-      id: 'fde-knowledge-engine',
-      name: 'FDE Knowledge Engine',
-      status: 'NOT CONNECTED',
-      description: 'Sincronización de catálogo Fit-to-Standard y notas SAP verificadas.',
-      exportContract: 'JSON Schema v1 (knowledge_catalog)'
-    },
-    {
-      id: 'release-explorer',
-      name: 'Release Explorer',
-      status: 'NOT CONNECTED',
-      description: 'Validación automática de disponibilidad de funciones por Support Package / Release.',
-      exportContract: 'JSON Schema v1 (sap_context.release)'
-    },
-    {
-      id: 'hr-intelligence',
-      name: 'HR Intelligence',
-      status: 'NOT CONNECTED',
-      description: 'Analítica de convenios colectivos y normativas locales.',
-      exportContract: 'JSON Schema v1 (impact.countryCompliance)'
-    },
-    {
-      id: 'agentflow',
-      name: 'AgentFlow',
-      status: 'NOT CONNECTED',
-      description: 'Orquestación de flujos de aprobación multi-área.',
-      exportContract: 'JSON Schema v1 (reviews + auditEvents)'
-    },
-    {
-      id: 'uat-factory',
-      name: 'UAT Factory',
-      status: 'NOT CONNECTED',
-      description: 'Importación directa de escenarios UAT trazables en formato CSV/JSON.',
-      exportContract: 'CSV / JSON Schema v1 (uat_scenarios)'
-    }
-  ];
-}
-
 function getAnswers(db: DatabaseSync, caseId: string): InterviewAnswer[] {
   const rows = db
     .prepare('SELECT * FROM interview_answers WHERE case_id = ? ORDER BY updated_at ASC')
@@ -1117,5 +1093,202 @@ function mapKnowledgeRow(r: Record<string, unknown>): KnowledgeCatalogItem {
     sourceUrl: String(r.source_url),
     catalogVersion: String(r.catalog_version),
     reviewedAt: String(r.reviewed_at)
+  };
+}
+
+interface CaseAiState {
+  dynamicQuestions: import('../../shared/types.js').InterviewQuestion[];
+  aiImpact: import('../../shared/types.js').ImpactAnalysis | null;
+  aiSpec: FunctionalSpec | null;
+}
+
+function getCaseAiState(db: DatabaseSync, caseId: string): CaseAiState | null {
+  const row = db
+    .prepare('SELECT * FROM case_ai_state WHERE case_id = ?')
+    .get(caseId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    dynamicQuestions: row.dynamic_questions_json
+      ? JSON.parse(String(row.dynamic_questions_json))
+      : [],
+    aiImpact: row.ai_diagnosis_json ? JSON.parse(String(row.ai_diagnosis_json)) : null,
+    aiSpec: row.ai_spec_json ? JSON.parse(String(row.ai_spec_json)) : null
+  };
+}
+
+function saveCaseAiState(
+  db: DatabaseSync,
+  caseId: string,
+  patch: {
+    dynamicQuestions?: import('../../shared/types.js').InterviewQuestion[];
+    aiImpact?: import('../../shared/types.js').ImpactAnalysis | null;
+    aiSpec?: FunctionalSpec | null;
+  }
+): void {
+  const current = getCaseAiState(db, caseId) || {
+    dynamicQuestions: [],
+    aiImpact: null,
+    aiSpec: null
+  };
+  const nextQuestions =
+    patch.dynamicQuestions !== undefined ? patch.dynamicQuestions : current.dynamicQuestions;
+  const nextImpact = patch.aiImpact !== undefined ? patch.aiImpact : current.aiImpact;
+  const nextSpec = patch.aiSpec !== undefined ? patch.aiSpec : current.aiSpec;
+
+  db.prepare(
+    `INSERT INTO case_ai_state (case_id, dynamic_questions_json, ai_diagnosis_json, ai_spec_json, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(case_id) DO UPDATE SET
+       dynamic_questions_json = excluded.dynamic_questions_json,
+       ai_diagnosis_json = excluded.ai_diagnosis_json,
+       ai_spec_json = excluded.ai_spec_json,
+       updated_at = excluded.updated_at`
+  ).run(
+    caseId,
+    JSON.stringify(nextQuestions),
+    nextImpact ? JSON.stringify(nextImpact) : null,
+    nextSpec ? JSON.stringify(nextSpec) : null,
+    new Date().toISOString()
+  );
+}
+
+function mergeQuestions(
+  base: import('../../shared/types.js').InterviewQuestion[],
+  dynamic: import('../../shared/types.js').InterviewQuestion[]
+): import('../../shared/types.js').InterviewQuestion[] {
+  if (!dynamic.length) return base;
+  const map = new Map<string, import('../../shared/types.js').InterviewQuestion>();
+  for (const q of base) map.set(q.id, q);
+  for (const q of dynamic) map.set(q.id, q);
+  return Array.from(map.values());
+}
+
+export async function runAIDiscoveryForCase(
+  db: DatabaseSync,
+  caseId: string,
+  aiAdapter: HybridAIAdapter
+): Promise<{
+  detail: CaseDetailResponse;
+  usedLiveAI: boolean;
+  stepsExecuted: string[];
+  fallbackReason: string | null;
+}> {
+  const detail = getCaseDetail(db, caseId);
+  if (!detail) {
+    throw new Error('Caso no encontrado');
+  }
+
+  if (!aiAdapter.isLiveReady()) {
+    return {
+      detail,
+      usedLiveAI: false,
+      stepsExecuted: ['Motor determinístico activo (MODO DEMO / no verificado como LIVE)'],
+      fallbackReason: aiAdapter.getStatus().lastFallbackReason
+    };
+  }
+
+  const stepsExecuted: string[] = [];
+  let fallbackReason: string | null = null;
+
+  // 1. Interpretación XY con IA
+  const xyRes = await aiAdapter.analyzeXyWithAI(
+    detail.caseRecord.id,
+    detail.caseRecord.requirementRaw,
+    detail.caseRecord.businessGoal,
+    detail.caseRecord.context
+  );
+  if (xyRes.ok) {
+    stepsExecuted.push('XY_INTERPRETATION (LIVE)');
+    const nextXy: XyAnalysis = {
+      ...detail.caseRecord.xyAnalysis,
+      xProblem: xyRes.data.xProblem,
+      yProposedSolution: xyRes.data.yProposedSolution,
+      hypotheses: xyRes.data.hypotheses,
+      inferences: xyRes.data.inferences,
+      openQuestions: xyRes.data.openQuestions
+    };
+    db.prepare('UPDATE cases SET xy_analysis_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(nextXy),
+      new Date().toISOString(),
+      detail.caseRecord.id
+    );
+  } else {
+    fallbackReason = xyRes.error;
+  }
+
+  const refreshedAfterXy = getCaseDetail(db, detail.caseRecord.id)!;
+
+  // 2. Preguntas dinámicas contextuales con IA (recibiendo respuestas anteriores)
+  const qRes = await aiAdapter.generateQuestionsWithAI(
+    refreshedAfterXy.caseRecord,
+    refreshedAfterXy.answers
+  );
+  if (qRes.ok) {
+    stepsExecuted.push('ADAPTIVE_INTERVIEW (LIVE)');
+    saveCaseAiState(db, detail.caseRecord.id, { dynamicQuestions: qRes.questions });
+  } else if (!fallbackReason) {
+    fallbackReason = qRes.error;
+  }
+
+  // 3. Alternativas Fit-to-Standard + Análisis de impacto/riesgos con IA
+  const altRes = await aiAdapter.generateAlternativesAndImpactWithAI(
+    refreshedAfterXy.caseRecord,
+    refreshedAfterXy.answers,
+    refreshedAfterXy.matchedKnowledge
+  );
+  if (altRes.ok) {
+    stepsExecuted.push('ALTERNATIVES_AND_IMPACT (LIVE)');
+    const evidenceCodes = refreshedAfterXy.matchedKnowledge.map((k) => k.code);
+    const aiAlts: Alternative[] = altRes.data.alternatives.map((a) => ({
+      id: crypto.randomUUID(),
+      caseId: detail.caseRecord.id,
+      code: a.code,
+      category: a.category,
+      title: a.title,
+      summary: a.summary,
+      pros: a.pros,
+      cons: a.cons,
+      risks: a.risks,
+      impactLevel: a.impactLevel,
+      effortQualitative: a.effortQualitative,
+      prerequisites: a.prerequisites,
+      assumptions: a.assumptions,
+      rationale: a.rationale,
+      isRecommended: a.isRecommended,
+      exceptionJustification: '',
+      evidenceCodes
+    }));
+    replaceAlternatives(db, detail.caseRecord.id, aiAlts);
+    saveCaseAiState(db, detail.caseRecord.id, {
+      aiImpact: {
+        ...altRes.data.impact,
+        normativeDisclaimer:
+          'Aviso normativo: la IA no emite certeza legal ni fiscal. Toda regla con impacto laboral o impositivo requiere validación formal local.'
+      }
+    });
+  } else if (!fallbackReason) {
+    fallbackReason = altRes.error;
+  }
+
+  // Recalcular hallazgos y hash material con motor determinístico
+  const latest = getCaseDetail(db, detail.caseRecord.id)!;
+  const findings = detectFindingsAndContradictions(latest.caseRecord, latest.answers);
+  replaceFindings(db, latest.caseRecord.id, findings);
+  const newHash = computeMaterialHash(latest.caseRecord, latest.answers, latest.alternatives);
+  db.prepare('UPDATE cases SET material_hash = ?, updated_at = ? WHERE id = ?').run(
+    newHash,
+    new Date().toISOString(),
+    latest.caseRecord.id
+  );
+  logAuditEvent(db, latest.caseRecord.id, 'AI_DISCOVERY_EXECUTED', 'HybridAIAdapter', {
+    stepsExecuted,
+    fallbackReason
+  });
+
+  return {
+    detail: getCaseDetail(db, latest.caseRecord.id)!,
+    usedLiveAI: stepsExecuted.length > 0,
+    stepsExecuted,
+    fallbackReason
   };
 }

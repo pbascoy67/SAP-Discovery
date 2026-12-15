@@ -11,19 +11,25 @@ import {
   createCase,
   exportWorkspaceBackup,
   getCaseDetail,
-  getFdeIntegrations,
   listCases,
   listKnowledgeCatalog,
   reopenCase,
   restoreDemoCases,
   restoreWorkspaceBackup,
+  runAIDiscoveryForCase,
   seedInitialData,
   selectAlternative,
   submitReview,
   updateCase,
   upsertInterviewAnswer
 } from './services/caseService.js';
-import { exportDiagnosisMarkdown, exportUatCsv } from './services/exportService.js';
+import { generateFunctionalSpecDocx } from './services/docxExportService.js';
+import {
+  DEFAULT_FUNCTIONAL_SPEC_TEMPLATE,
+  exportDiagnosisMarkdown,
+  exportUatCsv,
+  renderFunctionalDocumentFromTemplate
+} from './services/exportService.js';
 
 const SapModuleEnum = z.enum([
   'SAP_HCM_PT',
@@ -32,6 +38,10 @@ const SapModuleEnum = z.enum([
   'SF_ECP',
   'SF_TIME_OFF',
   'SF_TIME_TRACKING',
+  'SAP_FI',
+  'SAP_CO',
+  'SAP_MM',
+  'SAP_SD',
   'SAP_OTHER'
 ]);
 
@@ -103,6 +113,7 @@ export function createApp(options?: AppOptions) {
   const db = getDatabase(options?.dbPath);
   seedInitialData(db);
   const aiAdapter = options?.aiAdapter || new HybridAIAdapter();
+  aiAdapter.attachDatabase(db);
 
   const app = express();
   app.use(
@@ -148,15 +159,46 @@ export function createApp(options?: AppOptions) {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', version: '1.0.0', mode: aiAdapter.getStatus().mode });
+    res.json({ status: 'ok', version: '2.0.0', mode: aiAdapter.getStatus().mode });
   });
 
   app.get('/api/status', (_req, res) => {
     res.json({
-      appVersion: '1.0.0',
-      ai: aiAdapter.getStatus(),
-      integrations: getFdeIntegrations()
+      appVersion: '2.0.0',
+      ai: aiAdapter.getStatus()
     });
+  });
+
+  app.get('/api/ai/config', (_req, res) => {
+    res.json({ status: aiAdapter.getStatus() });
+  });
+
+  const AiConfigSchema = z.object({
+    provider: z.enum(['demo', 'gemini', 'groq', 'grok', 'openrouter', 'openai_compatible']),
+    enabled: z.boolean(),
+    model: z.string().max(120).optional(),
+    baseUrl: z.string().max(300).optional(),
+    apiKey: z.string().max(400).optional(),
+    clearApiKey: z.boolean().optional()
+  });
+
+  app.post('/api/ai/config', (req, res) => {
+    const parsed = AiConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Configuración IA inválida', details: parsed.error.flatten() });
+      return;
+    }
+    const status = aiAdapter.updateConfig(parsed.data);
+    res.json({ status });
+  });
+
+  app.post('/api/ai/test', async (_req, res) => {
+    const result = await aiAdapter.testConnection();
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.get('/api/ai/logs', (_req, res) => {
+    res.json({ logs: aiAdapter.listLogs(40) });
   });
 
   app.get('/api/knowledge', (req, res) => {
@@ -275,7 +317,7 @@ export function createApp(options?: AppOptions) {
     }
   });
 
-  app.post('/api/cases/:id/review', (req, res) => {
+  app.post('/api/cases/:id/review', async (req, res) => {
     const parsed = ReviewSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -285,10 +327,19 @@ export function createApp(options?: AppOptions) {
       return;
     }
     try {
-      const result = submitReview(db, req.params.id, parsed.data);
+      const result = await submitReview(db, req.params.id, parsed.data, aiAdapter);
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'No se pudo registrar la revisión' });
+    }
+  });
+
+  app.post('/api/cases/:id/ai-discovery', async (req, res) => {
+    try {
+      const outcome = await runAIDiscoveryForCase(db, req.params.id, aiAdapter);
+      res.json(outcome);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Caso no encontrado' });
     }
   });
 
@@ -347,6 +398,86 @@ export function createApp(options?: AppOptions) {
       res.send(csv);
     } catch (err) {
       res.status(403).json({ error: err instanceof Error ? err.message : 'Exportación UAT bloqueada' });
+    }
+  });
+
+  app.post('/api/cases/:id/export/custom-template', (req, res) => {
+    const detail = getCaseDetail(db, req.params.id);
+    if (!detail) {
+      res.status(404).json({ error: 'Caso no encontrado' });
+      return;
+    }
+    const schema = z.object({
+      templateContent: z.string().max(50000).optional(),
+      exclusions: z.string().max(2000).optional()
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Template inválido' });
+      return;
+    }
+    try {
+      const tpl = parsed.data.templateContent?.trim() || DEFAULT_FUNCTIONAL_SPEC_TEMPLATE;
+      const renderedDocument = renderFunctionalDocumentFromTemplate(
+        detail,
+        tpl,
+        parsed.data.exclusions
+      );
+      res.json({ renderedDocument });
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Documento bloqueado' });
+    }
+  });
+
+  app.post('/api/cases/:id/export/docx', async (req, res) => {
+    const detail = getCaseDetail(db, req.params.id);
+    if (!detail) {
+      res.status(404).json({ error: 'Caso no encontrado' });
+      return;
+    }
+    const schema = z.object({
+      exclusions: z.string().max(2000).optional()
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Parámetros inválidos' });
+      return;
+    }
+    try {
+      const buffer = await generateFunctionalSpecDocx(detail, parsed.data.exclusions);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="FS-${detail.caseRecord.code}_Especificacion_Funcional.docx"`
+      );
+      res.send(buffer);
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Exportación Word bloqueada' });
+    }
+  });
+
+  app.get('/api/cases/:id/export/docx', async (req, res) => {
+    const detail = getCaseDetail(db, req.params.id);
+    if (!detail) {
+      res.status(404).json({ error: 'Caso no encontrado' });
+      return;
+    }
+    try {
+      const buffer = await generateFunctionalSpecDocx(detail);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="FS-${detail.caseRecord.code}_Especificacion_Funcional.docx"`
+      );
+      res.send(buffer);
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Exportación Word bloqueada' });
     }
   });
 

@@ -27,6 +27,10 @@ export type DomainPattern =
   | 'vacations'
   | 'retroactivity'
   | 'wage_type'
+  | 'fi_accounting'
+  | 'co_controlling'
+  | 'mm_procurement'
+  | 'sd_sales'
   | 'out_of_domain'
   | 'generic';
 
@@ -59,6 +63,10 @@ export function classifyRequirement(
     ceco: 0,
     retroactivity: 0,
     z_report: 0,
+    fi_accounting: 0,
+    co_controlling: 0,
+    mm_procurement: 0,
+    sd_sales: 0,
     out_of_domain: 0,
     generic: 0
   };
@@ -161,9 +169,77 @@ export function classifyRequirement(
   // "programa z" solo suma +1 a z_report y nunca debe vencer a wage_type/rounding/ceco/retroactivity
   if (/programa\s+z/.test(norm)) scores.z_report += 1;
 
-  // Señales fuera de dominio SAP HCM / SuccessFactors / Tiempos / Nómina
+  // Señales de SAP FI (Finanzas / Contabilidad / Pagos / Impuestos)
+  const fiPatterns = [
+    /\b(f110|dmee|dmeex|ob28|obbh|ggb0|ggb1|fb01|fb60|fb70|fagll03h?|fbl[135]n|acdoca|obpm4)\b/,
+    /asiento(s)?\s+contable/,
+    /sustituci[o]?n\s+contable/,
+    /validaci[o]?n\s+contable/,
+    /libro\s+mayor/,
+    /factura(s)?\s+de\s+proveedor/,
+    /pago(s)?\s+autom[a]?tico/,
+    /archivo(s)?\s+bancario/,
+    /conciliaci[o]?n\s+bancaria/,
+    /retenci[o]?n(es)?\s+(de\s+)?(iva|ganancias|iibb|impuesto)/,
+    /partidas\s+abiertas/
+  ];
+  for (const re of fiPatterns) if (re.test(norm)) scores.fi_accounting += 3;
+  if (context?.module === 'SAP_FI') scores.fi_accounting += 4;
+
+  // Señales de SAP CO (Controlling / Subreparto / Órdenes internas / Costeo)
+  const coPatterns = [
+    /\b(ksv[15]|ksu[15]|okb9|ksb1|kb31n|ko01|ks01|s_alr_87013611)\b/,
+    /subreparto/,
+    /prorrate(o|ar|os)/,
+    /ciclo(s)?\s+de\s+(distribuci[o]?n|subreparto)/,
+    /universal\s+allocation/,
+    /orden(es)?\s+interna(s)?/,
+    /centro(s)?\s+de\s+beneficio/,
+    /\bcebe\b/,
+    /\bco-?pa\b/,
+    /clase(s)?\s+de\s+costo/,
+    /imputaci[o]?n\s+autom[a]?tica\s+co/
+  ];
+  for (const re of coPatterns) if (re.test(norm)) scores.co_controlling += 3;
+  if (context?.module === 'SAP_CO') scores.co_controlling += 4;
+
+  // Señales de SAP MM (Compras / Liberación / Stock / Facturas Logísticas)
+  const mmPatterns = [
+    /\b(me21n|me51n|me54n|me29n|migo|miro|omgs|omgq|omr6|obyc|mb51|mb52|cl20n|ct04)\b/,
+    /estrategia(s)?\s+de\s+liberaci[o]?n/,
+    /orden(es)?\s+de\s+compra/,
+    /pedido(s)?\s+de\s+compra/,
+    /solicitud(es)?\s+de\s+pedido/,
+    /\bsolped\b/,
+    /movimiento(s)?\s+de\s+mercanc[i]?a/,
+    /verificaci[o]?n\s+de\s+factura/,
+    /tolerancia(s)?\s+de\s+factura/,
+    /flexible\s+workflow/,
+    /grupo\s+de\s+compras/,
+    /gesti[o]?n\s+de\s+stock/
+  ];
+  for (const re of mmPatterns) if (re.test(norm)) scores.mm_procurement += 3;
+  if (context?.module === 'SAP_MM') scores.mm_procurement += 4;
+
+  // Señales de SAP SD (Ventas / Precios / Crédito / Entregas / Facturación)
+  const sdPatterns = [
+    /\b(va01|va05|vf01|vf05|vl01n|vl06o|vk11|vk12|vtaa|vtfa|ova8|ukm_my_dcds|vofm)\b/,
+    /pedido(s)?\s+de\s+venta/,
+    /condici[o]?n(es)?\s+de\s+precio/,
+    /esquema(s)?\s+de\s+(precio|c[a]?lculo)\s+sd/,
+    /l[i]?mite\s+de\s+cr[e]?dito/,
+    /bloqueo\s+de\s+cr[e]?dito/,
+    /verificaci[o]?n\s+atp/,
+    /facturaci[o]?n\s+(sd|de\s+ventas|electr[o]?nica)/,
+    /nota(s)?\s+de\s+cr[e]?dito/,
+    /control\s+de\s+copia/
+  ];
+  for (const re of sdPatterns) if (re.test(norm)) scores.sd_sales += 3;
+  if (context?.module === 'SAP_SD') scores.sd_sales += 4;
+
+  // Señales de dominio SAP (HCM, SuccessFactors, FI, CO, MM, SD)
   const sapHrDomainSignals =
-    /(sap|hcm|successfactors|ecp|employee\s*central|nomina|payroll|tiempos|fichad|marcaci|vacacion|ausent|ceco|centro\s+de\s+costo|retroactiv|infotipo|it\d{4}|pt60|t512w|pcr|abap|badi|reporte\s+z|programa\s+z|cc-?nomina|bono|hora(s)?\s+extra|contingent|sueldo|salario|convenio|lct|empleado|colaborador)/;
+    /(sap|hcm|successfactors|ecp|employee\s*central|nomina|payroll|tiempos|fichad|marcaci|vacacion|ausent|ceco|centro\s+de\s+costo|retroactiv|infotipo|it\d{4}|pt60|t512w|pcr|abap|badi|reporte\s+z|programa\s+z|cc-?nomina|bono|hora(s)?\s+extra|contingent|sueldo|salario|convenio|lct|empleado|colaborador|contabilidad|asiento|libro\s+mayor|f110|dmee|ob28|acdoca|controlling|subreparto|prorrateo|orden\s+interna|ksv5|ksu5|okb9|compras|solped|orden\s+de\s+compra|liberaci[o]?n|migo|miro|me21n|me51n|ventas|pedido\s+de\s+venta|facturaci[o]?n|condici[o]?n\s+de\s+precio|va01|vf01|vk11|fiori|s\/4hana)/;
   const outOfDomainSignals =
     /(impresora|toner|wifi|router|crm\s+salesforce|wordpress|shopify|aire\s+acondicionado|cafe|mobiliario|vehiculo|camion|inventario\s+de\s+bodega|ecommerce\s+publico|videojuego)/;
 
@@ -373,6 +449,62 @@ export function validateAndAnalyzeXy(
     );
     openQuestions.push(
       '¿Cuál es el alcance temporal hacia atrás y si existen declaraciones legales ya presentadas?'
+    );
+  } else if (pattern === 'fi_accounting') {
+    if (!xProblem) {
+      xProblem =
+        'Por confirmar: necesidad de automatizar validación/sustitución contable, pagos bancarios o análisis financiero en SAP FI usando capacidades estándar antes de desarrollar código Z.';
+    }
+    hypotheses.push(
+      'Hipótesis XY: Se solicita programa Z o ajuste manual contable (Y), cuando reglas OB28/OBBH, DMEE (F110) o Fiori/CDS suelen resolver la necesidad estándar.'
+    );
+    inferences.push(
+      'Inferencia técnica FI: Verificar si el mandante opera sobre S/4HANA (ACDOCA / Fiori) o ECC 6.0 (FAGLFLEXT / BSEG).'
+    );
+    openQuestions.push(
+      '¿El requerimiento afecta contabilización automática en Libro Mayor, pagos F110 o reportes fiscales locales?'
+    );
+  } else if (pattern === 'co_controlling') {
+    if (!xProblem) {
+      xProblem =
+        'Por confirmar: necesidad de asignar, distribuir o controlar costos e imputaciones analíticas en SAP CO mediante ciclos estándar o reglas OKB9.';
+    }
+    hypotheses.push(
+      'Hipótesis XY: Se propone un desarrollo Z de prorrateo o reporte (Y), cuando ciclos KSV5/KSU5, Universal Allocation u OKB9 cubren la imputación estándar.'
+    );
+    inferences.push(
+      'Inferencia técnica CO: Confirmar si se utilizan índices estadísticos (SKF), órdenes internas o análisis de rentabilidad (CO-PA).'
+    );
+    openQuestions.push(
+      '¿Qué objetos de costo participan (CECO, Orden Interna, CEBE, CO-PA) y cuál es la base de reparto?'
+    );
+  } else if (pattern === 'mm_procurement') {
+    if (!xProblem) {
+      xProblem =
+        'Por confirmar: necesidad de gobernar aprobaciones de compra, tolerancias de factura o trazabilidad de stock en SAP MM con flujo estándar.';
+    }
+    hypotheses.push(
+      'Hipótesis XY: Se solicita workflow Z o validación custom (Y), cuando Estrategias de Liberación / Flexible Workflow y tolerancias OMR6 cubren el control estándar.'
+    );
+    inferences.push(
+      'Inferencia técnica MM: Verificar integración automática con FI (OBYC) en movimientos MIGO y verificación de facturas MIRO.'
+    );
+    openQuestions.push(
+      '¿El flujo aplica a Solicitudes de Pedido (ME51N), Pedidos de Compra (ME21N), MIGO o verificación MIRO?'
+    );
+  } else if (pattern === 'sd_sales') {
+    if (!xProblem) {
+      xProblem =
+        'Por confirmar: necesidad de gestionar precios, crédito, disponibilidad ATP o facturación en SAP SD mediante técnica de condiciones y parametrización estándar.';
+    }
+    hypotheses.push(
+      'Hipótesis XY: Se solicita user-exit o programa Z de precios/bloqueos (Y), cuando técnica de condiciones (V/08 / VK11), FSCM Credit y BRF+ suelen resolver el requerimiento.'
+    );
+    inferences.push(
+      'Inferencia técnica SD: Confirmar impacto en determinación de cuentas SD–FI (VKOA), control de copias y facturación electrónica local.'
+    );
+    openQuestions.push(
+      '¿El cambio afecta determinación de precios (VK11/V/08), control de crédito, entregas (VL01N) o facturación (VF01)?'
     );
   } else {
     if (!xProblem) {
@@ -1065,6 +1197,10 @@ export function matchKnowledgeCatalog(
     if (pattern === 'ceco' && item.code === 'EVD-KB-004') score += 8;
     if (pattern === 'duplicates' && item.code === 'EVD-KB-005') score += 8;
     if (pattern === 'vacations' && (item.code === 'EVD-KB-003' || item.code === 'EVD-KB-007')) score += 6;
+    if (pattern === 'fi_accounting' && (item.code === 'EVD-KB-008' || item.code === 'EVD-KB-009')) score += 8;
+    if (pattern === 'co_controlling' && (item.code === 'EVD-KB-010' || item.code === 'EVD-KB-011')) score += 8;
+    if (pattern === 'mm_procurement' && (item.code === 'EVD-KB-012' || item.code === 'EVD-KB-013')) score += 8;
+    if (pattern === 'sd_sales' && (item.code === 'EVD-KB-014' || item.code === 'EVD-KB-015')) score += 8;
 
     const keywords = stripAccents(item.topic).split(/\s+/);
     for (const kw of keywords) {
@@ -1361,22 +1497,49 @@ export function analyzeImpact(
     deps.push('Catálogo de CC-nóminas (T512W) -> Esquema de Cálculo PY -> Contabilización FI y Libro de Sueldos.');
     specialists.push('Consultor Senior SAP Nómina (PY)');
   }
+  if (pattern === 'fi_accounting' || caseRecord.context.module === 'SAP_FI') {
+    deps.push('Reglas de Validación/Sustitución (OB28/OBBH) -> Libro Mayor (ACDOCA / FAGLFLEXT) -> Cierre Contable e Impuestos.');
+    specialists.push('Consultor Senior SAP Finance (FI)');
+  }
+  if (pattern === 'co_controlling' || caseRecord.context.module === 'SAP_CO') {
+    deps.push('Maestros CECO / Órdenes Internas / CEBE -> Ciclos KSV5/KSU5 o Universal Allocation -> CO-PA / Cierre mensual.');
+    specialists.push('Consultor Senior SAP Controlling (CO)');
+  }
+  if (pattern === 'mm_procurement' || caseRecord.context.module === 'SAP_MM') {
+    deps.push('Compras (ME51N / ME21N) -> Movimientos MIGO / Tolerancias MIRO -> Determinación automática FI (OBYC).');
+    specialists.push('Consultor Senior SAP Materials Management (MM)');
+  }
+  if (pattern === 'sd_sales' || caseRecord.context.module === 'SAP_SD') {
+    deps.push('Pedido de Venta (VA01 / Precios VK11 / Crédito FSCM) -> Entrega VL01N -> Facturación VF01 / Contabilización VKOA.');
+    specialists.push('Consultor Senior SAP Sales & Distribution (SD)');
+  }
+
+  const isCoreFinLog =
+    caseRecord.context.module === 'SAP_FI' ||
+    caseRecord.context.module === 'SAP_CO' ||
+    caseRecord.context.module === 'SAP_MM' ||
+    caseRecord.context.module === 'SAP_SD';
 
   const country = caseRecord.context.country || 'Sin especificar';
-  if (/argentina|ar/i.test(country) || pattern === 'rounding' || pattern === 'retroactivity' || pattern === 'wage_type') {
+  if (!isCoreFinLog && (/argentina|ar/i.test(country) || pattern === 'rounding' || pattern === 'retroactivity' || pattern === 'wage_type')) {
     specialists.push('Revisor Legal / Relaciones Laborales (Convenios / LCT)');
+  } else if (isCoreFinLog) {
+    specialists.push('Revisor Fiscal / Contraloría e Impuestos Locales');
   }
   if (specialists.length === 0) {
     specialists.push('Consultor Funcional SAP del módulo correspondiente');
   }
 
   const qPay = byQ.get('Q-TRV-PAY');
-  const payrollImpact = qPay?.answerValue.includes('No impacta')
-    ? 'Declarado sin impacto directo en nómina (sujeto a verificación en pruebas de integración).'
-    : 'Impacto potencial en cálculo de nómina (PY), bases de acumulación y/o exportación contable; requiere corrida paralela en QAS.';
+  const payrollImpact = isCoreFinLog
+    ? 'No aplica impacto en cálculo de nómina (PY); validar impacto contable en Libro Mayor (ACDOCA / FI-CO) e integración logística.'
+    : qPay?.answerValue.includes('No impacta')
+      ? 'Declarado sin impacto directo en nómina (sujeto a verificación en pruebas de integración).'
+      : 'Impacto potencial en cálculo de nómina (PY), bases de acumulación y/o exportación contable; requiere corrida paralela en QAS.';
 
-  const retroactivityImpact =
-    pattern === 'retroactivity' || qPay?.answerValue.includes('retroactividad')
+  const retroactivityImpact = isCoreFinLog
+    ? 'Validar impacto sobre períodos contables abiertos/cerrados (OB52 / MMPV) y documentos ya contabilizados.'
+    : pattern === 'retroactivity' || qPay?.answerValue.includes('retroactividad')
       ? 'Alto riesgo de retroactividad (IT0003 / PA03). Se debe definir fecha de vigencia y validar diferencias sobre períodos cerrados.'
       : 'Riesgo moderado: validar fecha límite de retroactividad en IT0003 antes de transportar cambios.';
 
@@ -1641,6 +1804,10 @@ export function getModuleLabel(mod: SapModule): string {
     SF_ECP: 'SuccessFactors EC Payroll (ECP)',
     SF_TIME_OFF: 'SuccessFactors Time Off',
     SF_TIME_TRACKING: 'SuccessFactors Time Tracking',
+    SAP_FI: 'SAP Finanzas (FI)',
+    SAP_CO: 'SAP Controlling (CO)',
+    SAP_MM: 'SAP Gestión de Materiales / Compras (MM)',
+    SAP_SD: 'SAP Ventas y Distribución (SD)',
     SAP_OTHER: 'Otro módulo SAP (extensible)'
   };
   return labels[mod];

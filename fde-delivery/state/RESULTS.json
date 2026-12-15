@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0",
-  "tested_revision": "942f12c",
+  "version": "2.0.0",
+  "tested_revision": "c3eb40b",
   "local_start_command": "npm start",
   "verified_local_url": "http://127.0.0.1:3000",
   "critical_open": 0,
   "high_open": 0,
   "mandatory_skipped": 0,
   "failed_tests": 0,
-  "passed_tests": 37,
+  "passed_tests": 89,
   "checks": [
     {"id": "F01", "status": "PASS", "command": "npm run test:integration && npm run test:e2e", "evidence": ["evidence/integration.log", "evidence/e2e.log"]},
     {"id": "F02", "status": "PASS", "command": "npm run test:unit && npm run test:e2e", "evidence": ["evidence/unit.log", "evidence/e2e.log"]},
@@ -27,7 +27,7 @@
     {"id": "F16", "status": "PASS", "command": "npm run test:unit && npm run test:e2e", "evidence": ["evidence/unit.log", "evidence/e2e.log"]},
     {"id": "F17", "status": "PASS", "command": "npm run test:unit", "evidence": ["evidence/unit.log"]},
     {"id": "F18", "status": "PASS", "command": "npm run test:integration", "evidence": ["evidence/integration.log"]},
-    {"id": "F19", "status": "PASS", "command": "npm run test:e2e", "evidence": ["evidence/e2e.log", "evidence/audit_app_desktop_step1.png", "evidence/audit_app_mobile.png"]},
+    {"id": "F19", "status": "PASS", "command": "npm run test:e2e", "evidence": ["evidence/e2e.log"]},
     {"id": "F20", "status": "PASS", "command": "npm audit --omit=dev && npm run test:integration", "evidence": ["evidence/security_audit.log", "evidence/integration.log"]},
     {"id": "Q01", "status": "PASS", "command": "npm run lint", "evidence": ["evidence/lint.log"]},
     {"id": "Q02", "status": "PASS", "command": "npm run typecheck", "evidence": ["evidence/typecheck.log"]},
@@ -37,7 +37,7 @@
     {"id": "Q06", "status": "PASS", "command": "npm run build", "evidence": ["evidence/build.log"]},
     {"id": "Q07", "status": "PASS", "command": "node --no-warnings dist-server/server/index.js", "evidence": ["evidence/clean_start.log"]},
     {"id": "Q08", "status": "PASS", "command": "npm run lint && npm run typecheck && npm run build && npm run test:unit && npm run test:integration && npm run test:e2e", "evidence": ["evidence/lint.log", "evidence/typecheck.log", "evidence/build.log", "evidence/unit.log", "evidence/integration.log", "evidence/e2e.log"]},
-    {"id": "Q09", "status": "PASS", "command": "Auditoría independiente + remediación + regresión", "evidence": ["evidence/security_audit.log", "evidence/e2e.log"]},
-    {"id": "Q10", "status": "PASS", "command": "Verificación de README.md y docs/*", "evidence": ["evidence/build.log"]}
+    {"id": "Q09", "status": "PASS", "command": "Auditoría adversarial v2.0 + remediación + regresión", "evidence": ["evidence/security_audit.log", "evidence/e2e.log"]},
+    {"id": "Q10", "status": "PASS", "command": "Verificación de docs/*", "evidence": ["evidence/build.log"]}
   ]
 }

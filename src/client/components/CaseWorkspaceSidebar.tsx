@@ -122,6 +122,10 @@ export const CaseWorkspaceSidebar: React.FC<Props> = ({
           <option value="SF_ECP">SuccessFactors ECP</option>
           <option value="SF_TIME_OFF">SF Time Off</option>
           <option value="SF_TIME_TRACKING">SF Time Tracking</option>
+          <option value="SAP_FI">SAP Finanzas (FI)</option>
+          <option value="SAP_CO">SAP Controlling (CO)</option>
+          <option value="SAP_MM">SAP Compras / Materiales (MM)</option>
+          <option value="SAP_SD">SAP Ventas y Distribución (SD)</option>
           <option value="SAP_OTHER">Otro módulo</option>
         </select>
       </div>

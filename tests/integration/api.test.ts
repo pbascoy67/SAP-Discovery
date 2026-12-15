@@ -154,9 +154,30 @@ describe('API e Integración SQLite', () => {
 
     const statusRes = await request(app).get('/api/status');
     expect(statusRes.status).toBe(200);
-    expect(statusRes.body.integrations.every((i: { status: string }) => i.status === 'NOT CONNECTED')).toBe(
-      true
-    );
+    expect(statusRes.body.integrations).toBeUndefined();
+
+    // Guardar claves manuales por proveedor en localhost sin devolverlas al frontend
+    const cfgPath = path.join(tmpDir, '.ai-runtime-config.json');
+    process.env.DB_PATH = dbPath;
+    const saveGem = await request(app).post('/api/ai/config').send({
+      provider: 'gemini',
+      enabled: true,
+      apiKey: 'demo-gemini-key-local'
+    });
+    expect(saveGem.status).toBe(200);
+    expect(saveGem.body.status.hasApiKey).toBe(true);
+    expect(JSON.stringify(saveGem.body)).not.toContain('demo-gemini-key-local');
+
+    const saveGrok = await request(app).post('/api/ai/config').send({
+      provider: 'grok',
+      enabled: true,
+      apiKey: 'demo-grok-key-local'
+    });
+    expect(saveGrok.status).toBe(200);
+    expect(saveGrok.body.status.configuredProviders).toContain('gemini');
+    expect(saveGrok.body.status.configuredProviders).toContain('grok');
+    expect(JSON.stringify(saveGrok.body)).not.toContain('demo-grok-key-local');
+    if (fs.existsSync(cfgPath)) fs.rmSync(cfgPath, { force: true });
 
     const backupRes = await request(app).get('/api/backup');
     expect(backupRes.status).toBe(200);
@@ -175,6 +196,7 @@ describe('API e Integración SQLite', () => {
   it('F20: aplica seguridad de headers CSP, bloquea CORS externo y maneja JSON malformado', async () => {
     const app = createApp({ dbPath });
     const health = await request(app).get('/api/health');
+    expect(health.body.version).toBe('2.0.0');
     expect(health.headers['content-security-policy']).toBeDefined();
     expect(health.headers['x-content-type-options']).toBe('nosniff');
 

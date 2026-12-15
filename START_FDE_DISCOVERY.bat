@@ -32,7 +32,7 @@ set HOST=127.0.0.1
 set DB_PATH=./data/fde-discovery.db
 
 echo Iniciando servidor local en http://127.0.0.1:3000 ...
-start "FDE SAP Discovery Server" cmd /k "set PORT=3000&& set HOST=127.0.0.1&& set DB_PATH=./data/fde-discovery.db&& node --no-warnings dist-server/server/index.js"
+start "FDE SAP Discovery Server" cmd /k "set PORT=3000&& set HOST=127.0.0.1&& set DB_PATH=./data/fde-discovery.db&& node --no-warnings --use-system-ca dist-server/server/index.js"
 
 timeout /t 3 /nobreak >nul
 echo Abriendo navegador en http://127.0.0.1:3000 ...

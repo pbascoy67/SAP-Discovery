@@ -1,10 +1,11 @@
 import type {
+  AIOperationLog,
+  AIProviderId,
   AIProviderStatus,
   AnswerType,
   AuditLayer,
   CaseDetailResponse,
   CaseRecord,
-  FdeIntegrationAdapterStatus,
   KnowledgeCatalogItem,
   SapContext
 } from '../shared/types.js';
@@ -26,7 +27,6 @@ export const api = {
     request<{
       appVersion: string;
       ai: AIProviderStatus;
-      integrations: FdeIntegrationAdapterStatus[];
     }>('/api/status'),
 
   listCases: (params?: {
@@ -136,5 +136,66 @@ export const api = {
   restoreDemo: () =>
     request<{ message: string; restoredCount: number }>('/api/demo/restore', {
       method: 'POST'
-    })
+    }),
+
+  getAiConfig: () => request<{ status: AIProviderStatus }>('/api/ai/config'),
+
+  saveAiConfig: (payload: {
+    provider: AIProviderId;
+    enabled: boolean;
+    model?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }) =>
+    request<{ status: AIProviderStatus }>('/api/ai/config', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
+  testAiConnection: () =>
+    request<{
+      ok: boolean;
+      status: AIProviderStatus;
+      durationMs: number;
+      tokensTotal: number | null;
+      error: string | null;
+    }>('/api/ai/test', { method: 'POST' }),
+
+  getAiLogs: () => request<{ logs: AIOperationLog[] }>('/api/ai/logs'),
+
+  runAiDiscovery: (caseId: string) =>
+    request<{
+      detail: CaseDetailResponse;
+      usedLiveAI: boolean;
+      stepsExecuted: string[];
+      fallbackReason: string | null;
+    }>(`/api/cases/${caseId}/ai-discovery`, { method: 'POST' }),
+
+  renderCustomTemplate: (caseId: string, templateContent?: string, exclusions?: string) =>
+    request<{ renderedDocument: string }>(`/api/cases/${caseId}/export/custom-template`, {
+      method: 'POST',
+      body: JSON.stringify({ templateContent, exclusions })
+    }),
+
+  downloadFunctionalSpecDocx: async (caseId: string, caseCode: string, exclusions?: string) => {
+    const res = await fetch(`/api/cases/${caseId}/export/docx`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ exclusions })
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error((errBody as { error?: string }).error || `Error HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `FS-${caseCode}_Especificacion_Funcional.docx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 };
