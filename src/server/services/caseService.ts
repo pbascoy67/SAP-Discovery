@@ -186,7 +186,7 @@ function createCaseInternal(
     actor: string;
   }
 ): string {
-  const id = crypto.randomUUID();
+  const id = input.isDemo ? `demo-${input.code.toLowerCase()}` : crypto.randomUUID();
   const now = new Date().toISOString();
   const xyAnalysis = validateAndAnalyzeXy(input.requirementRaw, input.businessGoal);
   const context: SapContext = {
