@@ -5,7 +5,7 @@
   "description": "FDE SAP Discovery Intelligence 1.0 — Plataforma local de triaje, Fit-to-Standard y especificación funcional SAP",
   "type": "module",
   "engines": {
-    "node": "22.x"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
@@ -29,6 +29,7 @@
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "sql.js": "^1.17.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -40,6 +41,7 @@
     "@types/node": "^22.15.21",
     "@types/react": "^19.1.5",
     "@types/react-dom": "^19.1.5",
+    "@types/sql.js": "^1.16.1",
     "@types/supertest": "^6.0.3",
     "@vitejs/plugin-react": "^4.5.0",
     "eslint": "^9.27.0",

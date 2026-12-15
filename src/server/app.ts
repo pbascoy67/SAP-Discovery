@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -106,11 +107,12 @@ const ReviewSchema = z.object({
 
 export interface AppOptions {
   dbPath?: string;
+  dbOverride?: DatabaseSync;
   aiAdapter?: HybridAIAdapter;
 }
 
 export function createApp(options?: AppOptions) {
-  const db = getDatabase(options?.dbPath);
+  const db = options?.dbOverride || getDatabase(options?.dbPath);
   seedInitialData(db);
   const aiAdapter = options?.aiAdapter || new HybridAIAdapter();
   aiAdapter.attachDatabase(db);
@@ -134,6 +136,9 @@ export function createApp(options?: AppOptions) {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
         if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+          return callback(null, true);
+        }
+        if (process.env.VERCEL && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
           return callback(null, true);
         }
         return callback(new Error('Origen CORS no autorizado para instancia local'));
