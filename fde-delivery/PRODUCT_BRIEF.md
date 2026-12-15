@@ -1,0 +1,33 @@
+# Contrato de producto — FDE SAP Discovery Intelligence 1.0
+
+## Objetivo
+Construir una aplicación web independiente y completa para consultores SAP que transforma un requerimiento inicial en un diagnóstico de negocio validado, alternativas fundamentadas y especificación funcional con escenarios UAT. Referencia funcional pública: https://sap-hcm-triage.vestalabsdev.workers.dev/ . El boceto original define seis pasos: entender necesidad, preguntar de forma inteligente, analizar contexto, Fit-to-Standard, explorar alternativas, recomendar y validar. El MVP externo es referencia, no fuente autorizada de código privado. Su implementación no ha sido verificada desde este paquete.
+
+## Alcance de la versión 1.0
+Usuarios: consultor funcional y revisor. Español por defecto, terminología SAP en inglés cuando corresponda. Cobertura inicial SAP HCM, SuccessFactors EC, ECP/Payroll, Time Off y Time Tracking; catálogo extensible a otros módulos. Desarrollo y prueba local/DEV exclusivamente. La aplicación debe arrancar y funcionar sin credenciales externas, con datos sintéticos, modo DEMO explícito y motor determinístico útil, no una fachada. Incorporar un adaptador de LLM configurable para preguntas contextuales y síntesis estructurada; verificar integración real solo si hay una credencial autorizada. Sin credencial el modo DEMO debe estar operativo y no simular IA generativa real. No enviar datos personales a proveedores. Integraciones con otras aplicaciones FDE son opcionales en 1.0 y no se presentan como conectadas si no lo están.
+
+## Capacidades obligatorias
+1. Workspace de casos: creación, búsqueda, filtros, edición de metadatos, reapertura, historial, estado y archivado con confirmación.
+2. Captura del requerimiento original y objetivo de negocio; identificación XY: X (problema), Y (solución propuesta), evidencia, hipótesis y preguntas pendientes. Nunca sustituir lo declarado por una inferencia.
+3. Entrevista adaptativa: preguntas condicionadas a contexto y respuestas, con editar/recalcular; permitir aclaraciones, no sé, y no aplica; no formular preguntas repetidas innecesarias. Detectar contradicciones y supuestos; separar hechos e hipótesis.
+4. Contexto SAP: módulo, producto, release, país, proceso, configuración conocida, alcance, stakeholders y restricciones. Mantener desconocidos explícitos.
+5. Fit-to-Standard: catálogo de conocimiento versionado, fuentes enlazadas y fecha de revisión, búsqueda, clasificación verificada / inferida / no verificada. Sin evidencia no asegurar que una función existe en un release concreto. Evaluar estándar antes de desarrollo Z; permitir excepciones justificadas.
+6. Comparador de alternativas: estándar/configuración, ampliación/desarrollo y rediseño cuando proceda; comparar riesgos, impacto, esfuerzo cualitativo y prerequisitos, con rationale y supuestos. Si falta evidencia, no inventar horas ni capacidades SAP.
+7. Motor de impacto: dependencias funcionales, integración EC–ECP, nómina, retroactividad y cumplimiento país cuando aplique; señalar revisión de especialistas y no proporcionar certeza normativa sin fuentes.
+8. Readiness determinístico y explicable basado en campos, evidencias y criterios críticos; los bloqueos críticos impiden aprobación aunque el porcentaje sea alto. Visualizar faltantes. Versionar reglas, no utilizar confianza del LLM como madurez.
+9. Revisión humana: corrección, aceptación o rechazo de diagnóstico y alternativa, comentarios, registro auditable, invalidación de aprobación al cambiar datos materiales.
+10. Diagnóstico final exportable con necesidad, hallazgos, contradicciones, alternativas, recomendación, fuentes, pendientes, readiness y siguiente paso. Generar especificación funcional y escenarios UAT trazables solo después de aprobación, con excepciones y pruebas negativas. Exportar Markdown/JSON y CSV para UAT; visualización imprimible. No presentar borradores como aprobados.
+11. Persistencia real, versionado y recuperación tras reinicio; datos demo distinguibles; validación de inputs, manejo de errores, protección de secretos y separación de sesiones/workspaces según arquitectura. Para modo local de un usuario, no fingir autenticación multiusuario; documentar límites y evitar exposición pública.
+12. UX premium, accesible y responsive: navegación clara, estados vacíos, loading/error, teclado, foco, etiquetas, contraste, pantallas de casos, entrevista, evidencias, diagnóstico y revisión. Verificar funcionalmente en navegador.
+13. Motor híbrido: reglas y validaciones determinísticas separadas de proveedor IA. Adaptador con salida validada por esquema, timeout, manejo de respuestas inválidas y fallback visible. Pruebas con proveedor simulado aislado; llamada real opcional según credenciales, nunca etiquetada PASS real sin ejecutarla.
+14. Trazabilidad: IDs de requerimiento, pregunta, hallazgo, alternativa, evidencia y UAT; registrar cambios, permitir exportación y restauración de datos de ejemplo sin contaminar otros casos.
+15. Configuración, documentación, arranque limpio reproducible, build y suite automatizada. Sin funciones críticas a medio implementar.
+
+## Referencia de prueba central
+Entrada: “Necesitamos desarrollar una regla para redondear las fichadas de los empleados.” Debe distinguir esa propuesta de la posible necesidad de tolerancia para horas extra, preguntar qué se pretende cambiar, si deben preservarse las fichadas originales y qué release/configuración existe. No asumir que la alternativa de valoración está disponible sin evidencia. Validar con consultor, producir diagnóstico y UAT solo tras aprobación. Otros casos: reporte Z de ausentismo, CECO EC–ECP, duplicidad de marcaciones, vacaciones, retroactividad, requerimiento vago y contradictorio.
+
+## Integraciones FDE opcionales
+FDE Knowledge Engine, Release Explorer, HR Intelligence, AgentFlow y UAT Factory: inspeccionar contratos locales autorizados si disponibles. Si no, diseñar adaptadores documentados, exportaciones interoperables y estado NOT CONNECTED. No modificar esos repositorios ni declarar integración efectiva. El objetivo de entrega es una aplicación autónoma local completa dentro de este alcance, no un producto SaaS público ni una integración con SAP productivo.
+
+## Decisiones delegadas
+El agente elige stack estable, persistencia local, formato visual y librerías conforme al entorno. Preferencia por TypeScript/React y backend local con SQLite o equivalente si encajan; no obligatorios. Las decisiones son reversibles, documentadas y no justifican reducir el alcance. La referencia REA y los servicios externos pueden estar inaccesibles; eso no impide una versión local independiente si todos los requisitos obligatorios están verificados.

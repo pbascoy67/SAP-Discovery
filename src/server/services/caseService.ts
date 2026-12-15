@@ -1,0 +1,944 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  Alternative,
+  AnswerType,
+  AuditEvent,
+  AuditLayer,
+  CaseDetailResponse,
+  CaseRecord,
+  CaseStatus,
+  FdeIntegrationAdapterStatus,
+  Finding,
+  FunctionalSpec,
+  InterviewAnswer,
+  KnowledgeCatalogItem,
+  ReviewRecord,
+  SapContext,
+  UatScenario,
+  XyAnalysis
+} from '../../shared/types.js';
+import { DEMO_CASE_SEEDS } from '../data/demoCases.js';
+import { INITIAL_KNOWLEDGE_CATALOG } from '../data/knowledgeCatalog.js';
+import {
+  analyzeImpact,
+  buildAdaptiveQuestions,
+  computeMaterialHash,
+  detectFindingsAndContradictions,
+  evaluateReadiness,
+  extractExplicitUnknowns,
+  generateAlternatives,
+  generateUatAndSpec,
+  matchKnowledgeCatalog,
+  validateAndAnalyzeXy
+} from '../engine/discoveryEngine.js';
+
+export function seedInitialData(db: DatabaseSync): void {
+  const kbCount = db.prepare('SELECT COUNT(*) as c FROM knowledge_catalog').get() as { c: number };
+  if (kbCount.c === 0) {
+    const insertKb = db.prepare(`
+      INSERT INTO knowledge_catalog (
+        id, code, module, product, release_range, country, topic, title,
+        standard_capability, img_objects_json, verification_status,
+        source_title, source_url, catalog_version, reviewed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const item of INITIAL_KNOWLEDGE_CATALOG) {
+      insertKb.run(
+        item.id,
+        item.code,
+        item.module,
+        item.product,
+        item.releaseRange,
+        item.country,
+        item.topic,
+        item.title,
+        item.standardCapability,
+        JSON.stringify(item.imgObjects),
+        item.verificationStatus,
+        item.sourceTitle,
+        item.sourceUrl,
+        item.catalogVersion,
+        item.reviewedAt
+      );
+    }
+  }
+
+  const caseCount = db.prepare('SELECT COUNT(*) as c FROM cases').get() as { c: number };
+  if (caseCount.c === 0) {
+    restoreDemoCases(db);
+  }
+}
+
+export function restoreDemoCases(db: DatabaseSync): { restoredCount: number } {
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.prepare('DELETE FROM cases WHERE is_demo = 1').run();
+    for (const seed of DEMO_CASE_SEEDS) {
+      createCaseInternal(db, {
+        code: seed.code,
+        title: seed.title,
+        requirementRaw: seed.requirementRaw,
+        businessGoal: seed.businessGoal,
+        context: seed.context,
+        isDemo: true,
+        actor: 'Sistema (Seed Demo)'
+      });
+    }
+    db.exec('COMMIT');
+    return { restoredCount: DEMO_CASE_SEEDS.length };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function listKnowledgeCatalog(
+  db: DatabaseSync,
+  filters?: { search?: string; module?: string; verification?: string }
+): KnowledgeCatalogItem[] {
+  const rows = db.prepare('SELECT * FROM knowledge_catalog ORDER BY code ASC').all() as Array<
+    Record<string, unknown>
+  >;
+  return rows
+    .map(mapKnowledgeRow)
+    .filter((item) => {
+      if (filters?.module && filters.module !== 'ALL' && item.module !== filters.module) {
+        return false;
+      }
+      if (
+        filters?.verification &&
+        filters.verification !== 'ALL' &&
+        item.verificationStatus !== filters.verification
+      ) {
+        return false;
+      }
+      if (filters?.search?.trim()) {
+        const q = filters.search.trim().toLowerCase();
+        const hay = `${item.code} ${item.title} ${item.topic} ${item.standardCapability} ${item.imgObjects.join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+}
+
+export function listCases(
+  db: DatabaseSync,
+  filters?: { search?: string; status?: string; module?: string; includeArchived?: boolean }
+): CaseRecord[] {
+  const rows = db.prepare('SELECT * FROM cases ORDER BY updated_at DESC').all() as Array<
+    Record<string, unknown>
+  >;
+  return rows
+    .map(mapCaseRow)
+    .filter((c) => {
+      if (!filters?.includeArchived && c.status === 'archived') return false;
+      if (filters?.status && filters.status !== 'ALL' && c.status !== filters.status) return false;
+      if (filters?.module && filters.module !== 'ALL' && c.context.module !== filters.module) {
+        return false;
+      }
+      if (filters?.search?.trim()) {
+        const q = filters.search.trim().toLowerCase();
+        const hay = `${c.code} ${c.title} ${c.requirementRaw} ${c.context.product} ${c.context.country}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+}
+
+export function createCase(
+  db: DatabaseSync,
+  input: {
+    title: string;
+    requirementRaw: string;
+    businessGoal?: string;
+    context: SapContext;
+    isDemo?: boolean;
+  }
+): CaseDetailResponse {
+  const maxRow = db
+    .prepare("SELECT code FROM cases WHERE code LIKE 'REQ-%' ORDER BY code DESC LIMIT 1")
+    .get() as { code?: string } | undefined;
+  let nextNum = 1;
+  if (maxRow?.code) {
+    const parsed = Number.parseInt(maxRow.code.replace('REQ-', ''), 10);
+    if (!Number.isNaN(parsed)) nextNum = parsed + 1;
+  }
+  const code = `REQ-${String(nextNum).padStart(3, '0')}`;
+  const id = createCaseInternal(db, {
+    code,
+    title: input.title,
+    requirementRaw: input.requirementRaw,
+    businessGoal: input.businessGoal || '',
+    context: input.context,
+    isDemo: Boolean(input.isDemo),
+    actor: 'Consultor'
+  });
+  return getCaseDetail(db, id)!;
+}
+
+function createCaseInternal(
+  db: DatabaseSync,
+  input: {
+    code: string;
+    title: string;
+    requirementRaw: string;
+    businessGoal: string;
+    context: SapContext;
+    isDemo: boolean;
+    actor: string;
+  }
+): string {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const xyAnalysis = validateAndAnalyzeXy(input.requirementRaw, input.businessGoal);
+  const context: SapContext = {
+    ...input.context,
+    unknowns: extractExplicitUnknowns(input.context, [])
+  };
+
+  const tempRecord: CaseRecord = {
+    id,
+    code: input.code,
+    title: input.title.trim(),
+    status: 'in_discovery',
+    isDemo: input.isDemo,
+    requirementRaw: input.requirementRaw.trim(),
+    businessGoal: input.businessGoal.trim(),
+    xyAnalysis,
+    context,
+    materialHash: '',
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null
+  };
+
+  const catalog = listKnowledgeCatalog(db);
+  const matchedKb = matchKnowledgeCatalog(tempRecord, catalog);
+  const alternatives = generateAlternatives(tempRecord, matchedKb, []);
+  const findings = detectFindingsAndContradictions(tempRecord, []);
+  const materialHash = computeMaterialHash(tempRecord, [], alternatives);
+
+  db.prepare(`
+    INSERT INTO cases (
+      id, code, title, status, is_demo, requirement_raw, business_goal,
+      xy_analysis_json, context_json, material_hash, created_at, updated_at, archived_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+  `).run(
+    id,
+    tempRecord.code,
+    tempRecord.title,
+    tempRecord.status,
+    tempRecord.isDemo ? 1 : 0,
+    tempRecord.requirementRaw,
+    tempRecord.businessGoal,
+    JSON.stringify(xyAnalysis),
+    JSON.stringify(context),
+    materialHash,
+    now,
+    now
+  );
+
+  replaceFindings(db, id, findings);
+  replaceAlternatives(db, id, alternatives);
+  logAuditEvent(db, id, 'CASE_CREATED', input.actor, {
+    code: tempRecord.code,
+    isDemo: tempRecord.isDemo
+  });
+
+  return id;
+}
+
+export function getCaseDetail(db: DatabaseSync, caseId: string): CaseDetailResponse | null {
+  const row = db.prepare('SELECT * FROM cases WHERE id = ? OR code = ?').get(caseId, caseId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+
+  const caseRecord = mapCaseRow(row);
+  const answers = getAnswers(db, caseRecord.id);
+  const questions = buildAdaptiveQuestions(caseRecord, answers);
+  const findings = getFindings(db, caseRecord.id);
+  const catalog = listKnowledgeCatalog(db);
+  const matchedKnowledge = matchKnowledgeCatalog(caseRecord, catalog);
+  const alternatives = getAlternatives(db, caseRecord.id);
+  const impact = analyzeImpact(caseRecord, answers);
+  const readiness = evaluateReadiness(caseRecord, answers, findings, alternatives);
+  const reviews = getReviews(db, caseRecord.id);
+  const auditEvents = getAuditEvents(db, caseRecord.id);
+  const uatScenarios = getUatScenarios(db, caseRecord.id);
+
+  const activeApproval = reviews.find(
+    (r) =>
+      r.decision === 'approved' &&
+      !r.isInvalidated &&
+      r.materialHashAtReview === caseRecord.materialHash
+  );
+
+  const specUnlocked = Boolean(activeApproval) && caseRecord.status === 'approved';
+  const functionalSpec: FunctionalSpec | null = specUnlocked && activeApproval
+    ? generateUatAndSpec(caseRecord, findings, alternatives, impact, activeApproval).spec
+    : null;
+
+  return {
+    caseRecord,
+    questions,
+    answers,
+    findings,
+    matchedKnowledge,
+    alternatives,
+    impact,
+    readiness,
+    reviews,
+    auditEvents,
+    uatScenarios: specUnlocked ? uatScenarios : [],
+    functionalSpec,
+    specUnlocked
+  };
+}
+
+export function updateCase(
+  db: DatabaseSync,
+  caseId: string,
+  patch: {
+    title?: string;
+    requirementRaw?: string;
+    businessGoal?: string;
+    xyAnalysis?: Partial<XyAnalysis>;
+    context?: Partial<SapContext>;
+  }
+): CaseDetailResponse | null {
+  const existing = getCaseDetail(db, caseId);
+  if (!existing) return null;
+
+  const prev = existing.caseRecord;
+  const nextReq = patch.requirementRaw !== undefined ? patch.requirementRaw : prev.requirementRaw;
+  const nextGoal = patch.businessGoal !== undefined ? patch.businessGoal : prev.businessGoal;
+  const nextContext: SapContext = {
+    ...prev.context,
+    ...(patch.context || {}),
+    unknowns: []
+  };
+  const nextAnswers = existing.answers;
+  nextContext.unknowns = extractExplicitUnknowns(nextContext, nextAnswers);
+
+  const recomputedXy = validateAndAnalyzeXy(nextReq, nextGoal, {
+    ...prev.xyAnalysis,
+    ...(patch.xyAnalysis || {})
+  });
+
+  const updatedRecord: CaseRecord = {
+    ...prev,
+    title: patch.title !== undefined ? patch.title.trim() : prev.title,
+    requirementRaw: nextReq.trim(),
+    businessGoal: nextGoal.trim(),
+    xyAnalysis: recomputedXy,
+    context: nextContext,
+    updatedAt: new Date().toISOString()
+  };
+
+  return recomputeAndPersistCase(db, updatedRecord, 'CASE_UPDATED', 'Consultor', {
+    fieldsUpdated: Object.keys(patch)
+  });
+}
+
+export function upsertInterviewAnswer(
+  db: DatabaseSync,
+  caseId: string,
+  input: {
+    questionId: string;
+    questionText: string;
+    layer: AuditLayer;
+    answerType: AnswerType;
+    answerValue: string;
+    clarification?: string;
+    isFact?: boolean;
+  }
+): CaseDetailResponse | null {
+  const existing = getCaseDetail(db, caseId);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const isFact =
+    input.answerType === 'unknown' || input.answerType === 'not_applicable'
+      ? false
+      : input.isFact ?? true;
+
+  db.prepare(`
+    INSERT INTO interview_answers (
+      id, case_id, question_id, question_text, layer,
+      answer_type, answer_value, clarification, is_fact, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(case_id, question_id) DO UPDATE SET
+      question_text = excluded.question_text,
+      layer = excluded.layer,
+      answer_type = excluded.answer_type,
+      answer_value = excluded.answer_value,
+      clarification = excluded.clarification,
+      is_fact = excluded.is_fact,
+      updated_at = excluded.updated_at
+  `).run(
+    crypto.randomUUID(),
+    existing.caseRecord.id,
+    input.questionId,
+    input.questionText,
+    input.layer,
+    input.answerType,
+    input.answerValue,
+    input.clarification || '',
+    isFact ? 1 : 0,
+    now
+  );
+
+  const answers = getAnswers(db, existing.caseRecord.id);
+  const nextContext: SapContext = {
+    ...existing.caseRecord.context,
+    unknowns: extractExplicitUnknowns(existing.caseRecord.context, answers)
+  };
+  const updatedRecord: CaseRecord = {
+    ...existing.caseRecord,
+    context: nextContext,
+    updatedAt: now
+  };
+
+  return recomputeAndPersistCase(db, updatedRecord, 'ANSWER_SAVED', 'Consultor', {
+    questionId: input.questionId,
+    answerType: input.answerType
+  });
+}
+
+export function selectAlternative(
+  db: DatabaseSync,
+  caseId: string,
+  altCode: string,
+  exceptionJustification?: string
+): CaseDetailResponse | null {
+  const existing = getCaseDetail(db, caseId);
+  if (!existing) return null;
+
+  const target = existing.alternatives.find((a) => a.code === altCode);
+  if (!target) {
+    throw new Error(`Alternativa ${altCode} no encontrada en el caso.`);
+  }
+
+  db.prepare('UPDATE alternatives SET is_recommended = 0 WHERE case_id = ?').run(
+    existing.caseRecord.id
+  );
+  db.prepare(
+    'UPDATE alternatives SET is_recommended = 1, exception_justification = ? WHERE case_id = ? AND code = ?'
+  ).run(
+    exceptionJustification ?? target.exceptionJustification ?? '',
+    existing.caseRecord.id,
+    altCode
+  );
+
+  const updatedAlts = getAlternatives(db, existing.caseRecord.id);
+  const updatedHash = computeMaterialHash(existing.caseRecord, existing.answers, updatedAlts);
+  const now = new Date().toISOString();
+
+  invalidatePriorApprovalIfNeeded(db, existing.caseRecord, updatedHash, 'Cambio de alternativa recomendada');
+
+  db.prepare('UPDATE cases SET material_hash = ?, updated_at = ? WHERE id = ?').run(
+    updatedHash,
+    now,
+    existing.caseRecord.id
+  );
+  logAuditEvent(db, existing.caseRecord.id, 'ALTERNATIVE_SELECTED', 'Consultor', {
+    altCode,
+    hasExceptionJustification: Boolean(exceptionJustification?.trim())
+  });
+
+  return getCaseDetail(db, existing.caseRecord.id);
+}
+
+export function submitReview(
+  db: DatabaseSync,
+  caseId: string,
+  input: {
+    reviewerName: string;
+    decision: 'approved' | 'rejected' | 'changes_requested';
+    comments: string;
+  }
+): CaseDetailResponse {
+  const detail = getCaseDetail(db, caseId);
+  if (!detail) {
+    throw new Error('Caso no encontrado');
+  }
+
+  if (input.decision === 'approved' && !detail.readiness.canApprove) {
+    throw new Error(
+      `No se puede aprobar debido a bloqueos críticos de Readiness: ${detail.readiness.criticalBlockers.join(' | ')}`
+    );
+  }
+
+  const now = new Date().toISOString();
+  const reviewId = crypto.randomUUID();
+  const review: ReviewRecord = {
+    id: reviewId,
+    caseId: detail.caseRecord.id,
+    reviewerName: input.reviewerName.trim(),
+    decision: input.decision,
+    comments: input.comments.trim(),
+    materialHashAtReview: detail.caseRecord.materialHash,
+    isInvalidated: false,
+    invalidationReason: '',
+    createdAt: now
+  };
+
+  db.prepare(`
+    INSERT INTO reviews (
+      id, case_id, reviewer_name, decision, comments,
+      material_hash_at_review, is_invalidated, invalidation_reason, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, '', ?)
+  `).run(
+    review.id,
+    review.caseId,
+    review.reviewerName,
+    review.decision,
+    review.comments,
+    review.materialHashAtReview,
+    review.createdAt
+  );
+
+  const nextStatus: CaseStatus =
+    input.decision === 'approved'
+      ? 'approved'
+      : input.decision === 'rejected'
+        ? 'rejected'
+        : 'in_discovery';
+
+  db.prepare('UPDATE cases SET status = ?, updated_at = ? WHERE id = ?').run(
+    nextStatus,
+    now,
+    detail.caseRecord.id
+  );
+
+  if (input.decision === 'approved') {
+    const { scenarios } = generateUatAndSpec(
+      detail.caseRecord,
+      detail.findings,
+      detail.alternatives,
+      detail.impact,
+      review
+    );
+    replaceUatScenarios(db, detail.caseRecord.id, scenarios);
+  } else {
+    db.prepare('DELETE FROM uat_scenarios WHERE case_id = ?').run(detail.caseRecord.id);
+  }
+
+  logAuditEvent(db, detail.caseRecord.id, 'REVIEW_SUBMITTED', input.reviewerName, {
+    decision: input.decision,
+    comments: input.comments
+  });
+
+  return getCaseDetail(db, detail.caseRecord.id)!;
+}
+
+export function archiveCase(db: DatabaseSync, caseId: string): CaseRecord | null {
+  const detail = getCaseDetail(db, caseId);
+  if (!detail) return null;
+  const now = new Date().toISOString();
+  db.prepare("UPDATE cases SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ?").run(
+    now,
+    now,
+    detail.caseRecord.id
+  );
+  logAuditEvent(db, detail.caseRecord.id, 'CASE_ARCHIVED', 'Consultor', {});
+  return getCaseDetail(db, detail.caseRecord.id)!.caseRecord;
+}
+
+export function reopenCase(db: DatabaseSync, caseId: string): CaseRecord | null {
+  const detail = getCaseDetail(db, caseId);
+  if (!detail) return null;
+  const now = new Date().toISOString();
+  db.prepare("UPDATE cases SET status = 'in_discovery', archived_at = NULL, updated_at = ? WHERE id = ?").run(
+    now,
+    detail.caseRecord.id
+  );
+  logAuditEvent(db, detail.caseRecord.id, 'CASE_REOPENED', 'Consultor', {});
+  return getCaseDetail(db, detail.caseRecord.id)!.caseRecord;
+}
+
+function recomputeAndPersistCase(
+  db: DatabaseSync,
+  caseRecord: CaseRecord,
+  eventType: string,
+  actor: string,
+  eventDetails: Record<string, unknown>
+): CaseDetailResponse {
+  const answers = getAnswers(db, caseRecord.id);
+  const catalog = listKnowledgeCatalog(db);
+  const matchedKb = matchKnowledgeCatalog(caseRecord, catalog);
+  const existingAlts = getAlternatives(db, caseRecord.id);
+  const freshAlts = generateAlternatives(caseRecord, matchedKb, answers);
+
+  // Preservar selección del usuario si existía
+  const prevRecommended = existingAlts.find((a) => a.isRecommended);
+  if (prevRecommended) {
+    for (const a of freshAlts) {
+      a.isRecommended = a.code === prevRecommended.code;
+      if (a.isRecommended && prevRecommended.exceptionJustification) {
+        a.exceptionJustification = prevRecommended.exceptionJustification;
+      }
+    }
+  }
+
+  const findings = detectFindingsAndContradictions(caseRecord, answers);
+  const newHash = computeMaterialHash(caseRecord, answers, freshAlts);
+
+  const invalidated = invalidatePriorApprovalIfNeeded(
+    db,
+    caseRecord,
+    newHash,
+    `Modificación material (${eventType})`
+  );
+  const nextStatus: CaseStatus = invalidated ? 'in_discovery' : caseRecord.status;
+
+  db.prepare(`
+    UPDATE cases SET
+      title = ?,
+      status = ?,
+      requirement_raw = ?,
+      business_goal = ?,
+      xy_analysis_json = ?,
+      context_json = ?,
+      material_hash = ?,
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    caseRecord.title,
+    nextStatus,
+    caseRecord.requirementRaw,
+    caseRecord.businessGoal,
+    JSON.stringify(caseRecord.xyAnalysis),
+    JSON.stringify(caseRecord.context),
+    newHash,
+    caseRecord.updatedAt,
+    caseRecord.id
+  );
+
+  replaceFindings(db, caseRecord.id, findings);
+  replaceAlternatives(db, caseRecord.id, freshAlts);
+  logAuditEvent(db, caseRecord.id, eventType, actor, {
+    ...eventDetails,
+    approvalInvalidated: invalidated
+  });
+
+  return getCaseDetail(db, caseRecord.id)!;
+}
+
+function invalidatePriorApprovalIfNeeded(
+  db: DatabaseSync,
+  caseRecord: CaseRecord,
+  newHash: string,
+  reason: string
+): boolean {
+  if (newHash === caseRecord.materialHash) return false;
+  const activeApprovals = db
+    .prepare(
+      "SELECT id FROM reviews WHERE case_id = ? AND decision = 'approved' AND is_invalidated = 0"
+    )
+    .all(caseRecord.id) as Array<{ id: string }>;
+
+  if (activeApprovals.length === 0) return false;
+
+  db.prepare(
+    "UPDATE reviews SET is_invalidated = 1, invalidation_reason = ? WHERE case_id = ? AND decision = 'approved' AND is_invalidated = 0"
+  ).run(reason, caseRecord.id);
+  db.prepare('DELETE FROM uat_scenarios WHERE case_id = ?').run(caseRecord.id);
+  db.prepare("UPDATE cases SET status = 'in_discovery' WHERE id = ?").run(caseRecord.id);
+  logAuditEvent(db, caseRecord.id, 'APPROVAL_INVALIDATED', 'Motor Determinístico', { reason });
+  return true;
+}
+
+function replaceFindings(db: DatabaseSync, caseId: string, findings: Finding[]): void {
+  db.prepare('DELETE FROM findings WHERE case_id = ?').run(caseId);
+  const stmt = db.prepare(`
+    INSERT INTO findings (id, case_id, code, kind, title, description, source_ref, severity, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const f of findings) {
+    stmt.run(f.id, caseId, f.code, f.kind, f.title, f.description, f.sourceRef, f.severity, f.createdAt);
+  }
+}
+
+function replaceAlternatives(db: DatabaseSync, caseId: string, alts: Alternative[]): void {
+  db.prepare('DELETE FROM alternatives WHERE case_id = ?').run(caseId);
+  const stmt = db.prepare(`
+    INSERT INTO alternatives (
+      id, case_id, code, category, title, summary, pros_json, cons_json, risks_json,
+      impact_level, effort_qualitative, prerequisites_json, assumptions_json,
+      rationale, is_recommended, exception_justification, evidence_codes_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const a of alts) {
+    stmt.run(
+      a.id,
+      caseId,
+      a.code,
+      a.category,
+      a.title,
+      a.summary,
+      JSON.stringify(a.pros),
+      JSON.stringify(a.cons),
+      JSON.stringify(a.risks),
+      a.impactLevel,
+      a.effortQualitative,
+      JSON.stringify(a.prerequisites),
+      JSON.stringify(a.assumptions),
+      a.rationale,
+      a.isRecommended ? 1 : 0,
+      a.exceptionJustification,
+      JSON.stringify(a.evidenceCodes)
+    );
+  }
+}
+
+function replaceUatScenarios(db: DatabaseSync, caseId: string, scenarios: UatScenario[]): void {
+  db.prepare('DELETE FROM uat_scenarios WHERE case_id = ?').run(caseId);
+  const stmt = db.prepare(`
+    INSERT INTO uat_scenarios (
+      id, case_id, code, trace_req_id, trace_alt_id, trace_finding_id,
+      title, scenario_type, preconditions, steps_json, expected_result, generated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const u of scenarios) {
+    stmt.run(
+      u.id,
+      caseId,
+      u.code,
+      u.traceReqId,
+      u.traceAltId,
+      u.traceFindingId,
+      u.title,
+      u.scenarioType,
+      u.preconditions,
+      JSON.stringify(u.steps),
+      u.expectedResult,
+      u.generatedAt
+    );
+  }
+}
+
+function logAuditEvent(
+  db: DatabaseSync,
+  caseId: string,
+  eventType: string,
+  actor: string,
+  details: Record<string, unknown>
+): void {
+  db.prepare(`
+    INSERT INTO audit_events (id, case_id, event_type, actor, details_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(crypto.randomUUID(), caseId, eventType, actor, JSON.stringify(details), new Date().toISOString());
+}
+
+export function exportWorkspaceBackup(db: DatabaseSync) {
+  const cases = db.prepare('SELECT * FROM cases').all();
+  const answers = db.prepare('SELECT * FROM interview_answers').all();
+  const findings = db.prepare('SELECT * FROM findings').all();
+  const alternatives = db.prepare('SELECT * FROM alternatives').all();
+  const reviews = db.prepare('SELECT * FROM reviews').all();
+  const auditEvents = db.prepare('SELECT * FROM audit_events').all();
+  const uatScenarios = db.prepare('SELECT * FROM uat_scenarios').all();
+  return {
+    schemaVersion: '1.0',
+    exportedAt: new Date().toISOString(),
+    cases,
+    answers,
+    findings,
+    alternatives,
+    reviews,
+    auditEvents,
+    uatScenarios
+  };
+}
+
+export function getFdeIntegrations(): FdeIntegrationAdapterStatus[] {
+  return [
+    {
+      id: 'fde-knowledge-engine',
+      name: 'FDE Knowledge Engine',
+      status: 'NOT CONNECTED',
+      description: 'Sincronización de catálogo Fit-to-Standard y notas SAP verificadas.',
+      exportContract: 'JSON Schema v1 (knowledge_catalog)'
+    },
+    {
+      id: 'release-explorer',
+      name: 'Release Explorer',
+      status: 'NOT CONNECTED',
+      description: 'Validación automática de disponibilidad de funciones por Support Package / Release.',
+      exportContract: 'JSON Schema v1 (sap_context.release)'
+    },
+    {
+      id: 'hr-intelligence',
+      name: 'HR Intelligence',
+      status: 'NOT CONNECTED',
+      description: 'Analítica de convenios colectivos y normativas locales.',
+      exportContract: 'JSON Schema v1 (impact.countryCompliance)'
+    },
+    {
+      id: 'agentflow',
+      name: 'AgentFlow',
+      status: 'NOT CONNECTED',
+      description: 'Orquestación de flujos de aprobación multi-área.',
+      exportContract: 'JSON Schema v1 (reviews + auditEvents)'
+    },
+    {
+      id: 'uat-factory',
+      name: 'UAT Factory',
+      status: 'NOT CONNECTED',
+      description: 'Importación directa de escenarios UAT trazables en formato CSV/JSON.',
+      exportContract: 'CSV / JSON Schema v1 (uat_scenarios)'
+    }
+  ];
+}
+
+function getAnswers(db: DatabaseSync, caseId: string): InterviewAnswer[] {
+  const rows = db
+    .prepare('SELECT * FROM interview_answers WHERE case_id = ? ORDER BY updated_at ASC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    questionId: String(r.question_id),
+    questionText: String(r.question_text),
+    layer: r.layer as AuditLayer,
+    answerType: r.answer_type as AnswerType,
+    answerValue: String(r.answer_value),
+    clarification: String(r.clarification),
+    isFact: Boolean(r.is_fact),
+    updatedAt: String(r.updated_at)
+  }));
+}
+
+function getFindings(db: DatabaseSync, caseId: string): Finding[] {
+  const rows = db
+    .prepare('SELECT * FROM findings WHERE case_id = ? ORDER BY code ASC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    code: String(r.code),
+    kind: r.kind as Finding['kind'],
+    title: String(r.title),
+    description: String(r.description),
+    sourceRef: String(r.source_ref),
+    severity: r.severity as Finding['severity'],
+    createdAt: String(r.created_at)
+  }));
+}
+
+function getAlternatives(db: DatabaseSync, caseId: string): Alternative[] {
+  const rows = db
+    .prepare('SELECT * FROM alternatives WHERE case_id = ? ORDER BY code ASC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    code: String(r.code),
+    category: r.category as Alternative['category'],
+    title: String(r.title),
+    summary: String(r.summary),
+    pros: JSON.parse(String(r.pros_json)),
+    cons: JSON.parse(String(r.cons_json)),
+    risks: JSON.parse(String(r.risks_json)),
+    impactLevel: r.impact_level as Alternative['impactLevel'],
+    effortQualitative: String(r.effort_qualitative),
+    prerequisites: JSON.parse(String(r.prerequisites_json)),
+    assumptions: JSON.parse(String(r.assumptions_json)),
+    rationale: String(r.rationale),
+    isRecommended: Boolean(r.is_recommended),
+    exceptionJustification: String(r.exception_justification),
+    evidenceCodes: JSON.parse(String(r.evidence_codes_json))
+  }));
+}
+
+function getReviews(db: DatabaseSync, caseId: string): ReviewRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM reviews WHERE case_id = ? ORDER BY created_at DESC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    reviewerName: String(r.reviewer_name),
+    decision: r.decision as ReviewRecord['decision'],
+    comments: String(r.comments),
+    materialHashAtReview: String(r.material_hash_at_review),
+    isInvalidated: Boolean(r.is_invalidated),
+    invalidationReason: String(r.invalidation_reason),
+    createdAt: String(r.created_at)
+  }));
+}
+
+function getAuditEvents(db: DatabaseSync, caseId: string): AuditEvent[] {
+  const rows = db
+    .prepare('SELECT * FROM audit_events WHERE case_id = ? ORDER BY created_at DESC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    eventType: String(r.event_type),
+    actor: String(r.actor),
+    details: JSON.parse(String(r.details_json)),
+    createdAt: String(r.created_at)
+  }));
+}
+
+function getUatScenarios(db: DatabaseSync, caseId: string): UatScenario[] {
+  const rows = db
+    .prepare('SELECT * FROM uat_scenarios WHERE case_id = ? ORDER BY code ASC')
+    .all(caseId) as Array<Record<string, unknown>>;
+  return rows.map((r) => ({
+    id: String(r.id),
+    caseId: String(r.case_id),
+    code: String(r.code),
+    traceReqId: String(r.trace_req_id),
+    traceAltId: String(r.trace_alt_id),
+    traceFindingId: String(r.trace_finding_id),
+    title: String(r.title),
+    scenarioType: r.scenario_type as UatScenario['scenarioType'],
+    preconditions: String(r.preconditions),
+    steps: JSON.parse(String(r.steps_json)),
+    expectedResult: String(r.expected_result),
+    generatedAt: String(r.generated_at)
+  }));
+}
+
+function mapCaseRow(r: Record<string, unknown>): CaseRecord {
+  return {
+    id: String(r.id),
+    code: String(r.code),
+    title: String(r.title),
+    status: r.status as CaseStatus,
+    isDemo: Boolean(r.is_demo),
+    requirementRaw: String(r.requirement_raw),
+    businessGoal: String(r.business_goal),
+    xyAnalysis: JSON.parse(String(r.xy_analysis_json)),
+    context: JSON.parse(String(r.context_json)),
+    materialHash: String(r.material_hash),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    archivedAt: r.archived_at ? String(r.archived_at) : null
+  };
+}
+
+function mapKnowledgeRow(r: Record<string, unknown>): KnowledgeCatalogItem {
+  return {
+    id: String(r.id),
+    code: String(r.code),
+    module: r.module as KnowledgeCatalogItem['module'],
+    product: String(r.product),
+    releaseRange: String(r.release_range),
+    country: String(r.country),
+    topic: String(r.topic),
+    title: String(r.title),
+    standardCapability: String(r.standard_capability),
+    imgObjects: JSON.parse(String(r.img_objects_json)),
+    verificationStatus: r.verification_status as KnowledgeCatalogItem['verificationStatus'],
+    sourceTitle: String(r.source_title),
+    sourceUrl: String(r.source_url),
+    catalogVersion: String(r.catalog_version),
+    reviewedAt: String(r.reviewed_at)
+  };
+}

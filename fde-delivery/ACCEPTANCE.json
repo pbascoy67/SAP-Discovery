@@ -1,0 +1,125 @@
+{
+  "version": "1.0",
+  "required_checks": [
+    {
+      "id": "F01",
+      "description": "Crear, buscar, editar, archivar y reabrir casos; persistencia tras reinicio"
+    },
+    {
+      "id": "F02",
+      "description": "Caso redondeo: detección XY sin confundir hipótesis con hechos"
+    },
+    {
+      "id": "F03",
+      "description": "Entrevista adaptativa, edición de respuestas y manejo de desconocidos"
+    },
+    {
+      "id": "F04",
+      "description": "Detectar contradicciones y supuestos; evitar preguntas redundantes"
+    },
+    {
+      "id": "F05",
+      "description": "Contexto por módulo, release, país y proceso; desconocidos explícitos"
+    },
+    {
+      "id": "F06",
+      "description": "Fit-to-Standard con fuentes, estado de verificación y prioridad estándar"
+    },
+    {
+      "id": "F07",
+      "description": "Comparación de alternativas con riesgos, impacto, esfuerzo y prerequisitos"
+    },
+    {
+      "id": "F08",
+      "description": "Impacto en nómina, EC–ECP, retroactividad y revisión especializada"
+    },
+    {
+      "id": "F09",
+      "description": "Readiness reproducible y bloqueos críticos efectivos"
+    },
+    {
+      "id": "F10",
+      "description": "Revisión humana, auditoría e invalidación por cambios materiales"
+    },
+    {
+      "id": "F11",
+      "description": "Diagnóstico exportable e identificadores de trazabilidad"
+    },
+    {
+      "id": "F12",
+      "description": "Especificación funcional y UAT trazable; bloqueo antes de aprobación"
+    },
+    {
+      "id": "F13",
+      "description": "Exportación Markdown/JSON/CSV y vista imprimible"
+    },
+    {
+      "id": "F14",
+      "description": "Caso reporte Z, CECO, duplicados, vacaciones y retroactividad"
+    },
+    {
+      "id": "F15",
+      "description": "Entrada vaga, contradictoria, vacía o inválida; gestión de errores"
+    },
+    {
+      "id": "F16",
+      "description": "Modo DEMO identificado, motor determinístico funcional sin credenciales"
+    },
+    {
+      "id": "F17",
+      "description": "Adaptador IA: esquema, timeout, error, fallback; contrato probado sin fingir LIVE"
+    },
+    {
+      "id": "F18",
+      "description": "Persistencia, aislamiento de casos, backup/restauración demo y control de acceso aplicable"
+    },
+    {
+      "id": "F19",
+      "description": "UX: navegación funcional en escritorio y móvil; teclado, contraste, estados"
+    },
+    {
+      "id": "F20",
+      "description": "Sin secretos expuestos, inputs validados, revisión de dependencias y seguridad"
+    },
+    {
+      "id": "Q01",
+      "description": "Lint y análisis estático ejecutados con éxito"
+    },
+    {
+      "id": "Q02",
+      "description": "Typecheck o comprobación equivalente del stack ejecutada"
+    },
+    {
+      "id": "Q03",
+      "description": "Suite unitaria ejecutada con éxito"
+    },
+    {
+      "id": "Q04",
+      "description": "Suite integración ejecutada con éxito"
+    },
+    {
+      "id": "Q05",
+      "description": "Suite E2E en navegador ejecutada con éxito"
+    },
+    {
+      "id": "Q06",
+      "description": "Build de distribución ejecutado con éxito"
+    },
+    {
+      "id": "Q07",
+      "description": "Instalación y arranque desde entorno limpio comprobados"
+    },
+    {
+      "id": "Q08",
+      "description": "Regresión final tras último cambio de código; sin tests obligatorios omitidos"
+    },
+    {
+      "id": "Q09",
+      "description": "Revisión técnica/funcional/UX y remediación; cero defectos críticos o altos abiertos"
+    },
+    {
+      "id": "Q10",
+      "description": "README, arquitectura, guía de usuario, configuración, limitaciones y matriz de pruebas"
+    }
+  ]
+}
