@@ -27,9 +27,14 @@ export type AuditLayer =
 
 export interface XyAnalysis {
   xProblem: string;
+  xConfirmed?: boolean;
   yProposedSolution: string;
+  detectedDomain?: string;
+  secondaryDomains?: string[];
+  isOutOfDomain?: boolean;
   evidence: string[];
   hypotheses: string[];
+  inferences?: string[];
   openQuestions: string[];
   isVague: boolean;
   validationWarnings: string[];
@@ -83,7 +88,14 @@ export interface InterviewAnswer {
   updatedAt: string;
 }
 
-export type FindingKind = 'fact' | 'hypothesis' | 'contradiction' | 'assumption' | 'risk';
+export type FindingKind =
+  | 'fact'
+  | 'hypothesis'
+  | 'inference'
+  | 'pending_info'
+  | 'contradiction'
+  | 'assumption'
+  | 'risk';
 
 export type SeverityLevel = 'low' | 'medium' | 'high' | 'critical';
 

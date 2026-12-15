@@ -100,5 +100,6 @@ export function exportUatCsv(detail: CaseDetailResponse): string {
     ].join(',')
   );
 
-  return [header, ...rows].join('\n');
+  const csvContent = [header, ...rows].join('\n');
+  return `\uFEFF${csvContent}`;
 }

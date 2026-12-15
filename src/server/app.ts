@@ -131,6 +131,22 @@ export function createApp(options?: AppOptions) {
   );
   app.use(express.json({ limit: '1mb' }));
 
+  // Protección UTF-8 estricto: rechaza payloads que ya lleguen con U+FFFD () por mala codificación del cliente
+  app.use((req, res, next) => {
+    if (req.body && typeof req.body === 'object') {
+      const serialized = JSON.stringify(req.body);
+      if (serialized.includes('\uFFFD')) {
+        res.status(400).json({
+          error:
+            'Se detectaron caracteres inválidos o corruptos (U+FFFD). Verificá que la solicitud utilice codificación UTF-8.'
+        });
+        return;
+      }
+    }
+    res.setHeader('Content-Language', 'es');
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', version: '1.0.0', mode: aiAdapter.getStatus().mode });
   });

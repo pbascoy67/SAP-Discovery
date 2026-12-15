@@ -17,7 +17,7 @@ import type {
   XyAnalysis
 } from '../../shared/types.js';
 
-export const READINESS_RULE_VERSION = '1.0.0';
+export const READINESS_RULE_VERSION = '2.0.0';
 
 export type DomainPattern =
   | 'rounding'
@@ -27,37 +27,211 @@ export type DomainPattern =
   | 'vacations'
   | 'retroactivity'
   | 'wage_type'
+  | 'out_of_domain'
   | 'generic';
 
+function stripAccents(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export interface ClassificationResult {
+  primary: DomainPattern;
+  secondary: DomainPattern[];
+  scores: Record<string, number>;
+  isOutOfDomain: boolean;
+}
+
+export function classifyRequirement(
+  text: string,
+  context?: Partial<SapContext>
+): ClassificationResult {
+  const norm = stripAccents(`${text} ${context?.process || ''} ${context?.knownConfig || ''}`);
+  const reqNorm = stripAccents(text);
+
+  const scores: Record<DomainPattern, number> = {
+    wage_type: 0,
+    rounding: 0,
+    duplicates: 0,
+    vacations: 0,
+    ceco: 0,
+    retroactivity: 0,
+    z_report: 0,
+    out_of_domain: 0,
+    generic: 0
+  };
+
+  // Señales de CC-nómina / Bonos / Nómina (alta especificidad)
+  const wagePatterns = [
+    /cc-?nomina/,
+    /wage\s*type/,
+    /\bbono(s)?\b/,
+    /gratificaci[o]?n/,
+    /premio\s+extraordinario/,
+    /\bt512w\b/,
+    /\bit0015\b/,
+    /\bit0014\b/,
+    /concepto\s+(salarial|de\s+pago|remunerativo|no\s+remunerativo)/,
+    /(pagar|liquidar)\s+(un\s+)?(bono|adicional|premio|concepto)/,
+    /folha\s+de\s+pagamento/,
+    /\bpayroll\b/
+  ];
+  for (const re of wagePatterns) if (re.test(norm)) scores.wage_type += 3;
+
+  // Señales de Redondeo / Tolerancias / Horas extra
+  const roundingPatterns = [
+    /redonde/,
+    /toleranc/,
+    /fichad/,
+    /marcaci/,
+    /ponch/,
+    /reloj/,
+    /puntualidad/,
+    /hora(s)?\s+extra/,
+    /\bovertime\b/,
+    /time\s*valuation/,
+    /grace\s*period/,
+    /\btm0[04]\b/,
+    /\bt559r\b/,
+    /\bt555z\b/,
+    /\bpcr\b/
+  ];
+  for (const re of roundingPatterns) if (re.test(norm)) scores.rounding += 3;
+
+  // Señales de Duplicidad de marcaciones
+  const dupPatterns = [/duplicad/, /doble\s+(marcaci|fichad)/, /rebote/, /molinete/, /\bt705b\b/];
+  for (const re of dupPatterns) if (re.test(norm)) scores.duplicates += 4;
+
+  // Señales de Vacaciones / Ausentismos / Contingentes
+  const vacPatterns = [
+    /vacacion/,
+    /vacasion/,
+    /ferias/,
+    /contingent/,
+    /\bit2006\b/,
+    /\bit2001\b/,
+    /ausent/,
+    /ausenc/,
+    /accrual/,
+    /time\s*off/,
+    /saldo(s)?\s+(de\s+)?(vacacion|dias|licenc)/
+  ];
+  for (const re of vacPatterns) if (re.test(norm)) scores.vacations += 3;
+
+  // Señales de CECO / Centros de costo
+  const cecoPatterns = [
+    /\bceco\b/,
+    /centro(s)?\s+de\s+costo/,
+    /cost\s*center/,
+    /imputaci[o]?n\s+contable/,
+    /cost\s*distribution/,
+    /paocfec/,
+    /\bit0027\b/,
+    /\bcsks\b/,
+    /\bkostl\b/
+  ];
+  for (const re of cecoPatterns) if (re.test(norm)) scores.ceco += 4;
+
+  // Señales de Retroactividad
+  const retroPatterns = [
+    /retroactiv/,
+    /periodo(s)?\s+cerrado/,
+    /mes(es)?\s+cerrado/,
+    /ajuste\s+retro/,
+    /paritari/,
+    /\bit0003\b/,
+    /\bpa03\b/
+  ];
+  for (const re of retroPatterns) if (re.test(norm)) scores.retroactivity += 3;
+
+  // Señales de Reporte Z (mecanismo de reporte, menor peso si hay un dominio salarial/tiempos explícito)
+  const zReportPatterns = [
+    /reporte\s+z/,
+    /informe\s+z/,
+    /listado\s+z/,
+    /reporte\s+custom/,
+    /desarrollar\s+un\s+reporte/,
+    /ad\s*hoc\s*query/,
+    /\bpt_qta\d+\b/,
+    /\bpt_bal\d+\b/
+  ];
+  for (const re of zReportPatterns) if (re.test(norm)) scores.z_report += 3;
+  // "programa z" solo suma +1 a z_report y nunca debe vencer a wage_type/rounding/ceco/retroactivity
+  if (/programa\s+z/.test(norm)) scores.z_report += 1;
+
+  // Señales fuera de dominio SAP HCM / SuccessFactors / Tiempos / Nómina
+  const sapHrDomainSignals =
+    /(sap|hcm|successfactors|ecp|employee\s*central|nomina|payroll|tiempos|fichad|marcaci|vacacion|ausent|ceco|centro\s+de\s+costo|retroactiv|infotipo|it\d{4}|pt60|t512w|pcr|abap|badi|reporte\s+z|programa\s+z|cc-?nomina|bono|hora(s)?\s+extra|contingent|sueldo|salario|convenio|lct|empleado|colaborador)/;
+  const outOfDomainSignals =
+    /(impresora|toner|wifi|router|crm\s+salesforce|wordpress|shopify|aire\s+acondicionado|cafe|mobiliario|vehiculo|camion|inventario\s+de\s+bodega|ecommerce\s+publico|videojuego)/;
+
+  const hasHrSignal = sapHrDomainSignals.test(reqNorm);
+  const hasOutSignal = outOfDomainSignals.test(reqNorm);
+
+  if (hasOutSignal && !hasHrSignal) {
+    scores.out_of_domain = 10;
+    return {
+      primary: 'out_of_domain',
+      secondary: [],
+      scores,
+      isOutOfDomain: true
+    };
+  }
+
+  const ordered = (Object.entries(scores) as Array<[DomainPattern, number]>)
+    .filter(([k, v]) => k !== 'generic' && k !== 'out_of_domain' && v > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  if (ordered.length === 0) {
+    return {
+      primary: 'generic',
+      secondary: [],
+      scores,
+      isOutOfDomain: false
+    };
+  }
+
+  // Si z_report empata con vacations (ej. "reporte Z porque los saldos de vacaciones no coinciden"), z_report conserva su flujo pero con contexto de vacaciones
+  let [topDomain] = ordered[0];
+
+  // Sub-especialización: duplicidad de marcaciones tiene prioridad sobre redondeo/reloj genérico
+  if (scores.duplicates > 0 && topDomain === 'rounding') {
+    topDomain = 'duplicates';
+  }
+  // Si solicita explícitamente un reporte Z y compite con vacaciones, z_report dirige el triaje Fit-to-Standard de reportes
+  if (scores.z_report >= 3 && topDomain === 'vacations') {
+    topDomain = 'z_report';
+  }
+
+  const secondary = ordered.map(([d]) => d).filter((d) => d !== topDomain);
+
+  return {
+    primary: topDomain,
+    secondary,
+    scores,
+    isOutOfDomain: false
+  };
+}
+
 export function detectDomainPattern(text: string, context?: Partial<SapContext>): DomainPattern {
-  const norm = `${text} ${context?.process || ''} ${context?.knownConfig || ''}`.toLowerCase();
-  if (/(redonde|fichada|tolerancia|marcaci[oó]n|reloj|puntualidad)/.test(norm)) {
-    if (/(duplicad|doble marcaci|rebote|repetid)/.test(norm)) return 'duplicates';
-    return 'rounding';
-  }
-  if (/(duplicad|doble marcaci|rebote)/.test(norm)) return 'duplicates';
-  if (/(ceco|centro de costo|cost center|paocfec|it0027)/.test(norm)) return 'ceco';
-  if (/(vacacion|contingente|it2006|saldo|ausentismo)/.test(norm) && !/(reporte z|listado z|abap z)/.test(norm)) {
-    return 'vacations';
-  }
-  if (/(reporte z|informe z|programa z|listado z|desarrollar un reporte)/.test(norm)) return 'z_report';
-  if (/(retroactiv|it0003|diferencia retro|ajuste retro)/.test(norm)) return 'retroactivity';
-  if (/(cc-n[oó]mina|cc nomina|wage type|bono|it0015|t512w)/.test(norm)) return 'wage_type';
-  if (/(vacacion|contingente|it2006)/.test(norm)) return 'vacations';
-  return 'generic';
+  return classifyRequirement(text, context).primary;
 }
 
 export function validateAndAnalyzeXy(
   requirementRaw: string,
   businessGoal: string,
-  existingXy?: Partial<XyAnalysis>
+  existingXy?: Partial<XyAnalysis>,
+  context?: Partial<SapContext>
 ): XyAnalysis {
   const clean = requirementRaw.trim();
   const warnings: string[] = [];
 
-  const genericOnly = /^(necesito un cambio|arreglar sap|hacer algo|ver tema sap|reporte|ayuda|test|prueba)$/i.test(
-    clean
-  );
+  const genericOnly =
+    /^(necesito un cambio|arreglar sap|hacer algo|ver tema sap|reporte|ayuda|test|prueba)$/i.test(
+      clean
+    );
   const isVague = clean.length < 18 || genericOnly || clean.split(/\s+/).length < 4;
 
   if (isVague) {
@@ -66,16 +240,25 @@ export function validateAndAnalyzeXy(
     );
   }
 
-  const pattern = detectDomainPattern(clean);
-  let xProblem = existingXy?.xProblem?.trim() || '';
-  let yProposedSolution = existingXy?.yProposedSolution?.trim() || '';
+  const classification = classifyRequirement(clean, context);
+  const pattern = classification.primary;
 
-  if (!yProposedSolution) {
-    yProposedSolution = clean;
+  if (classification.isOutOfDomain) {
+    warnings.push(
+      'El requerimiento parece estar fuera del dominio SAP HCM / SuccessFactors / Nómina / Tiempos.'
+    );
   }
+
+  const userEditedX =
+    Boolean(existingXy?.xProblem?.trim()) &&
+    !existingXy!.xProblem!.trim().startsWith('Por confirmar:');
+
+  let xProblem = existingXy?.xProblem?.trim() || '';
+  const yProposedSolution = existingXy?.yProposedSolution?.trim() || clean;
 
   const evidence: string[] = [];
   const hypotheses: string[] = [];
+  const inferences: string[] = [];
   const openQuestions: string[] = [];
 
   if (!isVague) {
@@ -87,33 +270,63 @@ export function validateAndAnalyzeXy(
     openQuestions.push('¿Cuál es el objetivo de negocio medible que motiva esta solicitud?');
   }
 
-  if (pattern === 'rounding') {
+  if (pattern === 'out_of_domain') {
+    if (!xProblem) {
+      xProblem =
+        'Por confirmar: solicitud aparentemente ajena al alcance SAP HCM / SuccessFactors / Nómina.';
+    }
+    hypotheses.push(
+      'Hipótesis de triaje: El texto ingresado no contiene señales de procesos SAP HCM, SuccessFactors, Tiempos ni Nómina.'
+    );
+    openQuestions.push(
+      '¿Este requerimiento corresponde realmente a un proceso de Recursos Humanos / Nómina / Tiempos en SAP?'
+    );
+  } else if (pattern === 'rounding') {
     if (!xProblem) {
       xProblem =
         'Por confirmar: posible necesidad de gestionar tolerancias de entrada/salida, cálculo de horas extra o control de puntualidad sin alterar el registro real.';
     }
     hypotheses.push(
-      'Hipótesis XY: El usuario propone "redondear fichadas" (Y), pero el problema real (X) suele ser tolerancia para horas extra o liquidación de llegadas tarde.'
+      'Hipótesis XY: El usuario propone "redondear fichadas" (Y), pero el problema real (X) suele ser tolerancia para horas extra o liquidación de llegadas tarde.',
+      'Hipótesis de impacto: Si las horas extra cambian por tolerancias, podría impactar conceptos de nómina (PY) y convenios.'
     );
-    hypotheses.push(
-      'Hipótesis técnica: La disponibilidad de valoración/redondeo depende del release y esquema vigente (TM00/TM04 o SF Time Tracking); no se asume disponible sin evidencia.'
+    inferences.push(
+      'Inferencia técnica (no verificada en mandante): La disponibilidad de redondeo/valoración depende del release y esquema vigente (TM00/TM04 o SF Time Tracking).'
     );
     openQuestions.push(
       '¿Qué se pretende cambiar exactamente: cálculo de horas extra, descuentos por tardanza o visualización?',
       '¿Deben preservarse intactas las fichadas originales (IT2011 / Time Recording) por auditoría legal?',
       '¿Qué release SAP y esquema/perfil de tiempos existe hoy en el mandante?'
     );
-  } else if (pattern === 'z_report') {
+  } else if (pattern === 'wage_type') {
     if (!xProblem) {
       xProblem =
-        'Por confirmar: falta de visibilidad o conciliación en saldos de ausentismo/vacaciones respecto a una referencia esperada.';
+        'Por confirmar: necesidad de liquidar un concepto salarial (bono/adicional) verificando cobertura de modelos estándar en T512W / IT0015 antes de construir un programa o CC-nómina Z.';
     }
     hypotheses.push(
-      'Hipótesis XY: Se solicita un reporte Z (Y), cuando podría tratarse de un desfase de configuración PT60/IT2006 o cobertura por reporte estándar (PT_QTA10 / PT_BAL00).'
+      'Hipótesis XY: Se solicita un desarrollo Z o CC-nómina custom (Y), cuando la copia de un modelo estándar (OH11/PU30) e imputación en IT0015 suele cubrir el pago extraordinario.'
+    );
+    inferences.push(
+      'Inferencia de nómina: Todo concepto en T512W requiere definir tratamiento remunerativo/no remunerativo, acumulación, Ganancias, SAC y contabilización FI.'
     );
     openQuestions.push(
-      '¿Contra qué fuente concreta están comparando el dato cuando indican que no coincide?',
-      '¿Se validaron previamente las transacciones estándar PT_QTA10, PT_BAL00 o Ad Hoc Query?'
+      '¿El concepto es remunerativo o no remunerativo, y afecta bases de SAC, Ganancias o aportes?',
+      '¿Es un pago por única vez (IT0015) o recurrente (IT0014)?',
+      '¿Por qué se presume necesario un programa Z en lugar de parametrizar T512W?'
+    );
+  } else if (pattern === 'z_report') {
+    const mentionsVac = /vacacion|ausent|contingent/.test(stripAccents(clean));
+    if (!xProblem) {
+      xProblem = mentionsVac
+        ? 'Por confirmar: falta de visibilidad o conciliación en saldos de ausentismo/vacaciones respecto a una referencia esperada.'
+        : 'Por confirmar: necesidad de visibilidad o extracción de información operativa (objeto de reporte pendiente de confirmación).';
+    }
+    hypotheses.push(
+      'Hipótesis XY: Se solicita un reporte Z (Y), cuando podría cubrirse mediante transacciones estándar o Ad Hoc Query.'
+    );
+    openQuestions.push(
+      '¿Contra qué fuente concreta están comparando el dato o qué campos exactos faltan en el estándar?',
+      '¿Se validaron previamente las transacciones estándar (PT_QTA10, PT_BAL00, Ad Hoc Query o Report Stories)?'
     );
   } else if (pattern === 'ceco') {
     if (!xProblem) {
@@ -161,17 +374,6 @@ export function validateAndAnalyzeXy(
     openQuestions.push(
       '¿Cuál es el alcance temporal hacia atrás y si existen declaraciones legales ya presentadas?'
     );
-  } else if (pattern === 'wage_type') {
-    if (!xProblem) {
-      xProblem =
-        'Por confirmar: necesidad de liquidar o reportar un concepto salarial verificando primero modelos estándar en T512W.';
-    }
-    hypotheses.push(
-      'Hipótesis: La copia de un CC-nómina modelo estándar suele cubrir el requisito configurando clases de tratamiento y acumulación sin ABAP.'
-    );
-    openQuestions.push(
-      '¿El concepto es remunerativo/no remunerativo y cómo impacta en SAC, Ganancias o aportes?'
-    );
   } else {
     if (!xProblem) {
       xProblem = isVague
@@ -188,9 +390,14 @@ export function validateAndAnalyzeXy(
 
   return {
     xProblem,
+    xConfirmed: userEditedX,
     yProposedSolution,
+    detectedDomain: pattern,
+    secondaryDomains: classification.secondary,
+    isOutOfDomain: classification.isOutOfDomain,
     evidence,
     hypotheses,
+    inferences,
     openQuestions,
     isVague,
     validationWarnings: warnings
@@ -295,13 +502,62 @@ export function buildAdaptiveQuestions(
         ]
       }
     );
+  } else if (pattern === 'wage_type') {
+    questions.push(
+      {
+        id: 'Q-WGT-01',
+        layer: 'objective',
+        layerLabel: 'Objetivo Operativo (Concepto Salarial)',
+        text: '¿Cuál es la naturaleza y frecuencia del pago del bono o concepto solicitado?',
+        rationale: 'Define si corresponde IT0015 (pago único) o IT0014 (recurrente) y qué modelo estándar T512W copiar.',
+        allowUnknown: true,
+        allowNotApplicable: false,
+        options: [
+          {
+            id: 'one_time_it0015',
+            label: 'Pago extraordinario por única vez (IT0015)',
+            description: 'Carga puntual en infotipo de pagos adicionales.',
+            impliesFact: 'Pago por única vez apto para IT0015 y copia estándar en T512W.'
+          },
+          {
+            id: 'recurring_it0014',
+            label: 'Concepto periódico o recurrente (IT0014)',
+            description: 'Se liquida en múltiples períodos mientras esté vigente.',
+            impliesFact: 'Pago periódico gestionable en IT0014.'
+          }
+        ]
+      },
+      {
+        id: 'Q-WGT-02',
+        layer: 'legal_constraints',
+        layerLabel: 'Tratamiento Impositivo y Legal',
+        text: '¿Cómo debe tributar e impactar este concepto en SAC, Ganancias y cargas sociales?',
+        rationale: 'Determina clases de tratamiento y acumulación en T512W y reporte en Libro de Sueldos Digital.',
+        allowUnknown: true,
+        allowNotApplicable: false,
+        options: [
+          {
+            id: 'remunerative',
+            label: 'Remunerativo (aporta a cargas, SAC y Ganancias)',
+            description: 'Base imponible completa según normativa vigente.',
+            impliesFact: 'Concepto remunerativo con impacto en bases imponibles.'
+          },
+          {
+            id: 'non_remunerative',
+            label: 'No remunerativo / exención específica (requiere respaldo legal)',
+            description: 'Sujeto a validación de acuerdo paritario o ley vigente.',
+            impliesFact: 'Declarado no remunerativo (sujeto a revisión legal/impositiva).'
+          }
+        ]
+      }
+    );
   } else if (pattern === 'z_report' || pattern === 'vacations') {
     questions.push(
       {
         id: 'Q-ZRP-01',
         layer: 'objective',
         layerLabel: 'Objetivo Operativo',
-        text: '¿Contra qué referencia concreta están comparando cuando detectan que los datos o saldos no coinciden?',
+        text: '¿Contra qué referencia concreta están comparando o qué necesidad operativa origina el pedido?',
         rationale: 'Evita construir un reporte Z si el origen es un desfase de actualización o lectura de infotipo.',
         allowUnknown: true,
         allowNotApplicable: false,
@@ -321,7 +577,7 @@ export function buildAdaptiveQuestions(
           {
             id: 'audit_export',
             label: 'Necesidad de consolidado periódico para auditoría o RRHH',
-            description: 'Se requiere cruce masivo de ausentismos y saldos.',
+            description: 'Se requiere cruce masivo de datos maestros y tiempos.',
             impliesFact: 'Requerimiento de reporte consolidado periódico.'
           }
         ]
@@ -479,7 +735,6 @@ export function buildAdaptiveQuestions(
     });
   }
 
-  // Pregunta transversal sobre impacto en nómina / retroactividad (adaptativa: no se repite si ya hay respuesta en Q-RET-01)
   if (!answerMap.has('Q-RET-01')) {
     questions.push({
       id: 'Q-TRV-PAY',
@@ -512,7 +767,6 @@ export function buildAdaptiveQuestions(
     });
   }
 
-  // Pregunta adaptativa EC-ECP solo si el contexto es cloud/híbrido o si no se descartó integración
   if (isEcOrEcp || caseRecord.context.module === 'SAP_OTHER') {
     questions.push({
       id: 'Q-TRV-ECECP',
@@ -539,7 +793,6 @@ export function buildAdaptiveQuestions(
     });
   }
 
-  // Pregunta de alcance/población si no se definió scope en el contexto
   if (!caseRecord.context.scope || caseRecord.context.scope.trim().toLowerCase() === 'no sé') {
     questions.push({
       id: 'Q-TRV-SCOPE',
@@ -580,7 +833,7 @@ export function detectFindingsAndContradictions(
 
   const byQ = new Map(answers.map((a) => [a.questionId, a]));
 
-  // Separar hechos vs hipótesis del análisis XY
+  // Hechos declarados
   for (const ev of caseRecord.xyAnalysis.evidence) {
     findings.push({
       id: crypto.randomUUID(),
@@ -595,6 +848,7 @@ export function detectFindingsAndContradictions(
     });
   }
 
+  // Hipótesis XY
   for (const hyp of caseRecord.xyAnalysis.hypotheses) {
     findings.push({
       id: crypto.randomUUID(),
@@ -609,16 +863,31 @@ export function detectFindingsAndContradictions(
     });
   }
 
-  // Hechos y desconocidos desde la entrevista
+  // Inferencias técnicas explícitas
+  for (const inf of caseRecord.xyAnalysis.inferences || []) {
+    findings.push({
+      id: crypto.randomUUID(),
+      caseId: caseRecord.id,
+      code: nextCode(),
+      kind: 'inference',
+      title: 'Inferencia técnica sujeta a verificación',
+      description: inf,
+      sourceRef: caseRecord.code,
+      severity: 'medium',
+      createdAt: now
+    });
+  }
+
+  // Entrevista: Hechos vs Información Pendiente
   for (const ans of answers) {
     if (ans.answerType === 'unknown') {
       findings.push({
         id: crypto.randomUUID(),
         caseId: caseRecord.id,
         code: nextCode(),
-        kind: 'assumption',
+        kind: 'pending_info',
         title: `Dato desconocido en ${ans.questionId}`,
-        description: `El consultor/usuario indicó "No sé" ante: "${ans.questionText}". Se mantiene como incógnita abierta.`,
+        description: `El consultor/usuario indicó "No sé" ante: "${ans.questionText}". Se mantiene como información pendiente.`,
         sourceRef: ans.questionId,
         severity: 'high',
         createdAt: now
@@ -638,7 +907,7 @@ export function detectFindingsAndContradictions(
     }
   }
 
-  // Regla de contradicción 1: Redondeo de fichadas vs preservar originales
+  // Contradicción 1: Redondeo de fichadas vs preservar originales
   const q1 = byQ.get('Q-RND-01');
   const q2 = byQ.get('Q-RND-02');
   if (
@@ -659,12 +928,14 @@ export function detectFindingsAndContradictions(
     });
   }
 
-  // Regla de contradicción 2: "Sin impacto en nómina" vs requerimiento que afecta conceptos/horas extra/retroactividad
+  // Contradicción 2: "Sin impacto en nómina" vs requerimiento salarial/bono/horas extra/retroactividad
   const qPay = byQ.get('Q-TRV-PAY');
-  const reqLower = caseRecord.requirementRaw.toLowerCase();
+  const reqNorm = stripAccents(caseRecord.requirementRaw);
   if (
     qPay?.answerValue.includes('No impacta nómina') &&
-    /(hora extra|horas extra|bono|cc-n[oó]mina|retroactiv|n[oó]mina|salario|descuento)/.test(reqLower)
+    /(hora(s)?\s+extra|bono|cc-?nomina|retroactiv|nomina|salario|descuento|gratificaci)/.test(
+      reqNorm
+    )
   ) {
     findings.push({
       id: crypto.randomUUID(),
@@ -673,14 +944,14 @@ export function detectFindingsAndContradictions(
       kind: 'contradiction',
       title: 'Contradicción de impacto en nómina',
       description:
-        'El requerimiento menciona conceptos salariales, horas extra o retroactividad, pero en entrevista se declaró ausencia de impacto en nómina. Requiere confirmación explícita antes de aprobar.',
+        'El requerimiento menciona conceptos salariales, bonos, horas extra o retroactividad, pero en entrevista se declaró ausencia de impacto en nómina. Requiere confirmación explícita antes de aprobar.',
       sourceRef: 'Q-TRV-PAY',
       severity: 'critical',
       createdAt: now
     });
   }
 
-  // Regla de contradicción 3: Producto On-Premise ECC vs respuesta SF Time Tracking
+  // Contradicción 3: Producto On-Premise ECC vs respuesta SF Time Tracking
   const q3 = byQ.get('Q-RND-03');
   if (
     q3?.answerValue.includes('SuccessFactors Time Tracking') &&
@@ -700,7 +971,7 @@ export function detectFindingsAndContradictions(
     });
   }
 
-  // Regla de supuesto: Desarrollo Z solicitado sin validar estándar
+  // Supuesto: Desarrollo Z solicitado sin validar estándar
   const qZ2 = byQ.get('Q-ZRP-02');
   if (qZ2?.answerValue.includes('No se evaluaron transacciones estándar')) {
     findings.push({
@@ -717,7 +988,7 @@ export function detectFindingsAndContradictions(
     });
   }
 
-  // Regla de riesgo: No preservar fichadas originales
+  // Riesgo: No preservar fichadas originales
   if (q2?.answerValue.includes('No es requerido preservar')) {
     findings.push({
       id: crypto.randomUUID(),
@@ -729,6 +1000,22 @@ export function detectFindingsAndContradictions(
         'Descartar la preservación de fichadas originales puede incumplir normativa laboral y auditorías sindicales/ministeriales. Requiere visto bueno legal.',
       sourceRef: 'Q-RND-02',
       severity: 'high',
+      createdAt: now
+    });
+  }
+
+  // Alerta de dominio fuera de alcance SAP
+  if (caseRecord.xyAnalysis.isOutOfDomain) {
+    findings.push({
+      id: crypto.randomUUID(),
+      caseId: caseRecord.id,
+      code: nextCode(),
+      kind: 'risk',
+      title: 'Solicitud fuera del dominio SAP HCM / SuccessFactors',
+      description:
+        'El requerimiento no presenta relación verificable con módulos SAP HCM, SuccessFactors, Tiempos ni Nómina.',
+      sourceRef: caseRecord.code,
+      severity: 'critical',
       createdAt: now
     });
   }
@@ -765,11 +1052,21 @@ export function matchKnowledgeCatalog(
   caseRecord: CaseRecord,
   catalog: KnowledgeCatalogItem[]
 ): KnowledgeCatalogItem[] {
-  const text = `${caseRecord.requirementRaw} ${caseRecord.context.process} ${caseRecord.context.knownConfig}`.toLowerCase();
+  const text = stripAccents(
+    `${caseRecord.requirementRaw} ${caseRecord.context.process} ${caseRecord.context.knownConfig}`
+  );
+  const pattern = detectDomainPattern(caseRecord.requirementRaw, caseRecord.context);
+
   const scored = catalog.map((item) => {
     let score = 0;
     if (item.module === caseRecord.context.module) score += 4;
-    const keywords = item.topic.toLowerCase().split(/\s+/);
+    if (pattern === 'wage_type' && item.code === 'EVD-KB-006') score += 8;
+    if (pattern === 'rounding' && (item.code === 'EVD-KB-001' || item.code === 'EVD-KB-002')) score += 6;
+    if (pattern === 'ceco' && item.code === 'EVD-KB-004') score += 8;
+    if (pattern === 'duplicates' && item.code === 'EVD-KB-005') score += 8;
+    if (pattern === 'vacations' && (item.code === 'EVD-KB-003' || item.code === 'EVD-KB-007')) score += 6;
+
+    const keywords = stripAccents(item.topic).split(/\s+/);
     for (const kw of keywords) {
       if (kw.length > 2 && text.includes(kw)) score += 2;
     }
@@ -880,6 +1177,75 @@ export function generateAlternatives(
       exceptionJustification: '',
       evidenceCodes
     });
+  } else if (pattern === 'wage_type') {
+    alts.push({
+      id: crypto.randomUUID(),
+      caseId: caseRecord.id,
+      code: 'ALT-001',
+      category: 'standard_config',
+      title: 'Copia de CC-nómina modelo estándar (OH11/PU30) en T512W + carga en IT0015',
+      summary:
+        'Crear el concepto salarial copiando un CC-nómina modelo de pagos adicionales en T512W, ajustando clases de tratamiento/acumulación e imputando por IT0015 sin desarrollo ABAP Z.',
+      pros: [
+        'Cero código ABAP Z y cumplimiento nativo con Libro de Sueldos Digital y contabilización FI.',
+        'Mantenimiento ágil ante cambios impositivos o de convenio.'
+      ],
+      cons: ['Requiere parametrización cuidadosa de bases de cálculo (SAC, Ganancias, aportes).'],
+      risks: ['Error de acumulación legal si no se validan las clases de tratamiento con Payroll.'],
+      impactLevel: 'medium',
+      effortQualitative: 'Bajo–Medio (parametrización T512W + corrida paralela QAS)',
+      prerequisites: [
+        'Definir tratamiento remunerativo/no remunerativo e impacto en Ganancias/SAC.',
+        'Mapear cuenta contable FI en simbólica de nómina.'
+      ],
+      assumptions: ['El cálculo del bono es un importe fijo o fórmula cubierta por reglas estándar PY.'],
+      rationale: 'Cumple Fit-to-Standard SAP Payroll evitando programas Z redundantes.',
+      isRecommended: true,
+      exceptionJustification: '',
+      evidenceCodes
+    });
+
+    alts.push({
+      id: crypto.randomUUID(),
+      caseId: caseRecord.id,
+      code: 'ALT-002',
+      category: 'process_redesign',
+      title: 'Carga masiva estándar vía LSMW / BAPI / Reporte estándar de entrada rápida (PA70)',
+      summary:
+        'Si el motivo del programa Z era cargar masivamente los bonos a muchos empleados, utilizar entrada rápida estándar PA70 / batch input sobre IT0015.',
+      pros: ['Evita desarrollo de interfaz custom para carga masiva.'],
+      cons: ['Requiere preparación de plantilla Excel/CSV validada por Payroll.'],
+      risks: ['Errores de carga si no se ejecuta simulación previa.'],
+      impactLevel: 'low',
+      effortQualitative: 'Bajo (operación estándar PA70)',
+      prerequisites: ['Archivo validado con N° personal, fecha y CC-nómina.'],
+      assumptions: ['El volumen es puntual o mensual manejable por PA70.'],
+      rationale: 'Resuelve la carga masiva sin programar un reporte Z.',
+      isRecommended: false,
+      exceptionJustification: '',
+      evidenceCodes
+    });
+
+    alts.push({
+      id: crypto.randomUUID(),
+      caseId: caseRecord.id,
+      code: 'ALT-003',
+      category: 'extension_z',
+      title: 'Programa Z de cálculo/carga custom + regla de cálculo personal PY',
+      summary:
+        'Desarrollar programa Z únicamente si la fórmula de elegibilidad/cálculo del bono depende de reglas externas no soportadas por esquema PY.',
+      pros: ['Soporta lógica de negocio altamente específica o integraciones externas complejas.'],
+      cons: ['Alto costo de desarrollo, mantenimiento y riesgo en upgrades.'],
+      risks: ['Deuda técnica y riesgo de liquidación errónea sin pruebas de regresión completas.'],
+      impactLevel: 'high',
+      effortQualitative: 'Alto (requiere especificación técnica y aprobación de excepción)',
+      prerequisites: ['Justificación documentada de por qué OH11/T512W/IT0015/PA70 no cubren el caso.'],
+      assumptions: ['Brecha funcional comprobada en QAS.'],
+      rationale: 'Último recurso tras descartar configuración estándar T512W.',
+      isRecommended: false,
+      exceptionJustification: '',
+      evidenceCodes
+    });
   } else {
     alts.push({
       id: crypto.randomUUID(),
@@ -986,13 +1352,18 @@ export function analyzeImpact(
     deps.push('Imputación contable en Nómina -> Contabilización FI/CO (RPCIPE00).');
     specialists.push('Consultor Integración EC–ECP', 'Especialista SAP Finance / Controlling (CO)');
   }
-  if (pattern === 'wage_type' || pattern === 'retroactivity' || byQ.get('Q-TRV-PAY')?.answerValue.includes('Sí')) {
+  if (
+    pattern === 'wage_type' ||
+    pattern === 'retroactivity' ||
+    byQ.get('Q-TRV-PAY')?.answerValue.includes('Sí') ||
+    byQ.get('Q-TRV-PAY')?.answerValue.includes('Impacta nómina')
+  ) {
     deps.push('Catálogo de CC-nóminas (T512W) -> Esquema de Cálculo PY -> Contabilización FI y Libro de Sueldos.');
     specialists.push('Consultor Senior SAP Nómina (PY)');
   }
 
   const country = caseRecord.context.country || 'Sin especificar';
-  if (/argentina|ar/i.test(country) || pattern === 'rounding' || pattern === 'retroactivity') {
+  if (/argentina|ar/i.test(country) || pattern === 'rounding' || pattern === 'retroactivity' || pattern === 'wage_type') {
     specialists.push('Revisor Legal / Relaciones Laborales (Convenios / LCT)');
   }
   if (specialists.length === 0) {
@@ -1046,17 +1417,26 @@ export function evaluateReadiness(
   const recommendedAlt = alternatives.find((a) => a.isRecommended);
   const zWithoutJustification =
     recommendedAlt?.category === 'extension_z' && !recommendedAlt.exceptionJustification.trim();
+  const isOutOfDomain = Boolean(caseRecord.xyAnalysis.isOutOfDomain);
+
+  // Verificar si X fue confirmado (ya sea editado en UI o respondido en la capa 'objective' de la entrevista)
+  const hasObjectiveAnswer = answeredSubstantive.some((a) => a.layer === 'objective');
+  const xConfirmed = Boolean(caseRecord.xyAnalysis.xConfirmed) || hasObjectiveAnswer;
 
   const criteria: ReadinessCriterion[] = [
     {
       id: 'RD-01',
-      label: 'Requerimiento claro y análisis XY separado',
-      passed: !caseRecord.xyAnalysis.isVague && Boolean(caseRecord.xyAnalysis.xProblem.trim()),
+      label: 'Requerimiento claro, en dominio SAP y necesidad X confirmada',
+      passed: !caseRecord.xyAnalysis.isVague && !isOutOfDomain && xConfirmed,
       weight: 20,
       isCritical: true,
-      detail: caseRecord.xyAnalysis.isVague
-        ? 'Bloqueo: requerimiento demasiado vago o incompleto.'
-        : 'Requerimiento capturado con separación X/Y.'
+      detail: isOutOfDomain
+        ? 'Bloqueo: solicitud fuera del dominio SAP HCM / SuccessFactors.'
+        : caseRecord.xyAnalysis.isVague
+          ? 'Bloqueo: requerimiento demasiado vago o incompleto.'
+          : !xConfirmed
+            ? 'Pendiente: la necesidad X aún es una hipótesis sin confirmar en entrevista o edición.'
+            : 'Requerimiento claro con necesidad X confirmada.'
     },
     {
       id: 'RD-02',
@@ -1102,12 +1482,14 @@ export function evaluateReadiness(
     }
   ];
 
-  const score = criteria.reduce((acc, c) => acc + (c.passed ? c.weight : 0), 0);
+  const rawScore = criteria.reduce((acc, c) => acc + (c.passed ? c.weight : 0), 0);
   const criticalBlockers = criteria
     .filter((c) => c.isCritical && !c.passed)
     .map((c) => `${c.id}: ${c.detail}`);
   const missingItems = criteria.filter((c) => !c.passed).map((c) => c.label);
 
+  // Nunca permitir 100% si existe algún bloqueo o información pendiente crítica
+  const score = criticalBlockers.length > 0 ? Math.min(rawScore, 80) : rawScore;
   const canApprove = criticalBlockers.length === 0;
   const status = !canApprove ? 'blocked' : missingItems.length > 0 ? 'ready_with_warnings' : 'ready';
 

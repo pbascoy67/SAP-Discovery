@@ -1,0 +1,26 @@
+{
+  "version": "2.0",
+  "base_contract": "ACCEPTANCE.json (30 controles preservados)",
+  "v2_checks": [
+    { "id": "V2-01", "description": "Remediación UTF-8 extremo a extremo (ES/EN/PT + áéíóúüñ¿¡€°), rechazo U+FFFD y BOM en CSV" },
+    { "id": "V2-02", "description": "Remediación semántica: programa Z + CC-nómina bono clasifica como wage_type y nunca vacaciones" },
+    { "id": "V2-03", "description": "Diferenciación epistemológica: hechos, hipótesis, inferencias, pendientes y contradicciones" },
+    { "id": "V2-04", "description": "Readiness v2.0 nunca otorga 100% con hipótesis X sin confirmar o bloqueos críticos" },
+    { "id": "V2-05", "description": "Laboratorio SAP: 50 casos sintéticos independientes + pruebas metamórficas PASS" },
+    { "id": "V2-06", "description": "Discovery Command Center como pantalla inicial con KPIs reales y entrada en lenguaje natural" },
+    { "id": "V2-07", "description": "Intelligent Discovery Workspace en 3 áreas adaptativas colapsables" },
+    { "id": "V2-08", "description": "Solution Decision Studio con comparador visual y mapa de impacto" },
+    { "id": "V2-09", "description": "Specification Studio navegable por secciones y edición controlada tras aprobación" },
+    { "id": "V2-10", "description": "UAT Intelligence con mapa de cobertura y distinción generados vs ejecutados" },
+    { "id": "V2-11", "description": "Design System FDE 2027 (sidebar azul marino profundo + modo claro y oscuro consistentes)" },
+    { "id": "V2-12", "description": "Command Palette Ctrl+K, atajos de teclado y navegación rápida" },
+    { "id": "V2-13", "description": "Modo Presentación Ejecutiva y Timeline de Decisiones" },
+    { "id": "V2-14", "description": "Validación responsive REA Motion en 5 resoluciones (1920, 1440, 1280, 768, 390) sin overflow" },
+    { "id": "V2-15", "description": "Accesibilidad WCAG 2.2 AA verificada (lang=es, foco visible, landmarks, labels, contraste)" },
+    { "id": "V2-16", "description": "Seguridad API: CORS loopback, Helmet CSP, Zod 4.6.7 (0 vulnerabilidades) y JSON error handler" },
+    { "id": "V2-17", "description": "Backup y restauración completa verificados sin corrupción UTF-8" },
+    { "id": "V2-18", "description": "Diferenciación explícita DEMO vs LIVE (NOT VERIFIED) e integraciones NOT CONNECTED" },
+    { "id": "V2-19", "description": "Auditoría adversarial ejecutada con remediación de defectos críticos/altos" },
+    { "id": "V2-20", "description": "Documentación completa v2.0 (Design System, Lab UX, Informes, Capturas antes/después, .bat)" }
+  ]
+}
