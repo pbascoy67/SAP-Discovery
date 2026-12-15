@@ -33,12 +33,12 @@ import { KnowledgeModal } from './components/KnowledgeModal.tsx';
 import { NewCaseModal } from './components/NewCaseModal.tsx';
 
 const STEPS = [
-  { num: 1, title: 'Entender la necesidad', sub: 'Análisis XY y evidencias' },
-  { num: 2, title: 'Preguntar inteligente', sub: 'Entrevista y contradicciones' },
-  { num: 3, title: 'Analizar contexto', sub: 'Módulo, release y desconocidos' },
-  { num: 4, title: 'SAP Fit-to-Standard', sub: 'Catálogo y fuentes' },
-  { num: 5, title: 'Explorar alternativas', sub: 'Comparador e impacto' },
-  { num: 6, title: 'Recomendar y validar', sub: 'Readiness, revisión y UAT' }
+  { num: 1, title: 'Necesidad XY', sub: 'Objetivo y evidencias' },
+  { num: 2, title: 'Entrevista', sub: 'Preguntas y hallazgos' },
+  { num: 3, title: 'Contexto SAP', sub: 'Release y desconocidos' },
+  { num: 4, title: 'Fit-to-Standard', sub: 'Catálogo y fuentes' },
+  { num: 5, title: 'Alternativas', sub: 'Comparador e impacto' },
+  { num: 6, title: 'Validar y UAT', sub: 'Readiness y aprobación' }
 ] as const;
 
 export default function App() {
@@ -51,7 +51,9 @@ export default function App() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [moduleFilter, setModuleFilter] = useState('ALL');
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -63,6 +65,8 @@ export default function App() {
   const [integrationsOpen, setIntegrationsOpen] = useState(false);
 
   // Estados de edición locales
+  const [titleDraft, setTitleDraft] = useState('');
+  const [reqDraft, setReqDraft] = useState('');
   const [goalDraft, setGoalDraft] = useState('');
   const [xDraft, setXDraft] = useState('');
   const [ctxDraft, setCtxDraft] = useState<SapContext | null>(null);
@@ -89,7 +93,7 @@ export default function App() {
     try {
       const [statusRes, casesRes] = await Promise.all([
         api.getStatus(),
-        api.listCases({ search, status: statusFilter, includeArchived })
+        api.listCases({ search, status: statusFilter, module: moduleFilter, includeArchived })
       ]);
       setAiStatus(statusRes.ai);
       setIntegrations(statusRes.integrations);
@@ -102,7 +106,7 @@ export default function App() {
     } finally {
       setLoadingList(false);
     }
-  }, [search, statusFilter, includeArchived, selectedId]);
+  }, [search, statusFilter, moduleFilter, includeArchived, selectedId]);
 
   useEffect(() => {
     void loadCases();
@@ -114,9 +118,12 @@ export default function App() {
     try {
       const data = await api.getCaseDetail(id);
       setDetail(data);
+      setTitleDraft(data.caseRecord.title);
+      setReqDraft(data.caseRecord.requirementRaw);
       setGoalDraft(data.caseRecord.businessGoal);
       setXDraft(data.caseRecord.xyAnalysis.xProblem);
       setCtxDraft(data.caseRecord.context);
+      setConfirmArchive(false);
       const zAlt = data.alternatives.find((a) => a.category === 'extension_z');
       setExceptionJust(zAlt?.exceptionJustification || '');
       setAiResult(null);
@@ -136,11 +143,18 @@ export default function App() {
   const refreshAll = async (nextDetail?: CaseDetailResponse) => {
     if (nextDetail) {
       setDetail(nextDetail);
+      setTitleDraft(nextDetail.caseRecord.title);
+      setReqDraft(nextDetail.caseRecord.requirementRaw);
       setGoalDraft(nextDetail.caseRecord.businessGoal);
       setXDraft(nextDetail.caseRecord.xyAnalysis.xProblem);
       setCtxDraft(nextDetail.caseRecord.context);
     }
-    const casesRes = await api.listCases({ search, status: statusFilter, includeArchived });
+    const casesRes = await api.listCases({
+      search,
+      status: statusFilter,
+      module: moduleFilter,
+      includeArchived
+    });
     setCases(casesRes.cases);
   };
 
@@ -148,11 +162,13 @@ export default function App() {
     if (!detail) return;
     try {
       const updated = await api.updateCase(detail.caseRecord.id, {
+        title: titleDraft,
+        requirementRaw: reqDraft,
         businessGoal: goalDraft,
         xyAnalysis: { xProblem: xDraft }
       });
       await refreshAll(updated);
-      showToast('Análisis XY y objetivo actualizados.');
+      showToast('Datos del caso y análisis XY actualizados.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error guardando análisis XY');
     }
@@ -230,8 +246,8 @@ export default function App() {
 
   const handleArchive = async () => {
     if (!detail) return;
-    if (!window.confirm(`¿Confirmás archivar el caso ${detail.caseRecord.code}?`)) return;
     await api.archiveCase(detail.caseRecord.id);
+    setConfirmArchive(false);
     await refreshAll();
     const updated = await api.getCaseDetail(detail.caseRecord.id);
     if (updated) setDetail(updated);
@@ -374,9 +390,11 @@ export default function App() {
           selectedId={selectedId}
           search={search}
           statusFilter={statusFilter}
+          moduleFilter={moduleFilter}
           includeArchived={includeArchived}
           onSearchChange={setSearch}
           onStatusFilterChange={setStatusFilter}
+          onModuleFilterChange={setModuleFilter}
           onIncludeArchivedChange={setIncludeArchived}
           onSelectCase={(id) => {
             setSelectedId(id);
@@ -445,15 +463,35 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleReopen}
+                        data-testid="reopen-case-btn"
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Reabrir caso
                       </button>
+                    ) : confirmArchive ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleArchive}
+                          data-testid="confirm-archive-btn"
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                        >
+                          Confirmar archivo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmArchive(false)}
+                          className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleArchive}
+                        onClick={() => setConfirmArchive(true)}
+                        data-testid="archive-case-btn"
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer"
                       >
                         <Archive className="w-3.5 h-3.5" />
@@ -576,24 +614,52 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="goal-input" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Objetivo de negocio medible
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="case-title-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Título del caso
+                      </label>
+                      <input
+                        id="case-title-input"
+                        type="text"
+                        value={titleDraft}
+                        onChange={(e) => setTitleDraft(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="goal-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Objetivo de negocio medible
+                      </label>
                       <input
                         id="goal-input"
                         type="text"
                         value={goalDraft}
                         onChange={(e) => setGoalDraft(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="req-raw-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Requerimiento original (editarlo recalcula XY e invalida aprobaciones previas)
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <textarea
+                        id="req-raw-input"
+                        rows={2}
+                        value={reqDraft}
+                        onChange={(e) => setReqDraft(e.target.value)}
                         className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
                       />
                       <button
                         type="button"
                         onClick={handleSaveStep1}
-                        className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 cursor-pointer"
+                        data-testid="save-step1-btn"
+                        className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 cursor-pointer self-start"
                       >
-                        Guardar cambios XY
+                        Guardar cambios
                       </button>
                     </div>
                   </div>
@@ -1247,6 +1313,21 @@ export default function App() {
                           </div>
                         ))}
                       </div>
+                    )}
+
+                    {detail.auditEvents.length > 0 && (
+                      <details className="pt-2 border-t border-slate-100">
+                        <summary className="text-xs font-semibold text-slate-700 cursor-pointer">
+                          Registro auditable de eventos ({detail.auditEvents.length})
+                        </summary>
+                        <ul className="mt-2 space-y-1 max-h-40 overflow-y-auto text-[11px] font-mono text-slate-600">
+                          {detail.auditEvents.map((ev) => (
+                            <li key={ev.id} className="p-1.5 bg-slate-50 rounded border border-slate-100">
+                              [{ev.createdAt}] <strong>{ev.eventType}</strong> ({ev.actor})
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                     )}
                   </div>
 

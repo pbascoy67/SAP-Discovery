@@ -754,6 +754,183 @@ export function exportWorkspaceBackup(db: DatabaseSync) {
   };
 }
 
+export interface BackupPayload {
+  schemaVersion: string;
+  cases: Array<Record<string, unknown>>;
+  answers: Array<Record<string, unknown>>;
+  findings: Array<Record<string, unknown>>;
+  alternatives: Array<Record<string, unknown>>;
+  reviews: Array<Record<string, unknown>>;
+  auditEvents: Array<Record<string, unknown>>;
+  uatScenarios: Array<Record<string, unknown>>;
+}
+
+export function restoreWorkspaceBackup(db: DatabaseSync, backup: BackupPayload): { restoredCases: number } {
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.prepare('DELETE FROM uat_scenarios').run();
+    db.prepare('DELETE FROM audit_events').run();
+    db.prepare('DELETE FROM reviews').run();
+    db.prepare('DELETE FROM alternatives').run();
+    db.prepare('DELETE FROM findings').run();
+    db.prepare('DELETE FROM interview_answers').run();
+    db.prepare('DELETE FROM cases').run();
+
+    const insertCase = db.prepare(`
+      INSERT INTO cases (
+        id, code, title, status, is_demo, requirement_raw, business_goal,
+        xy_analysis_json, context_json, material_hash, created_at, updated_at, archived_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const c of backup.cases) {
+      insertCase.run(
+        String(c.id),
+        String(c.code),
+        String(c.title),
+        String(c.status),
+        Number(c.is_demo || 0),
+        String(c.requirement_raw),
+        String(c.business_goal || ''),
+        String(c.xy_analysis_json),
+        String(c.context_json),
+        String(c.material_hash),
+        String(c.created_at),
+        String(c.updated_at),
+        c.archived_at ? String(c.archived_at) : null
+      );
+    }
+
+    const insertAns = db.prepare(`
+      INSERT INTO interview_answers (
+        id, case_id, question_id, question_text, layer, answer_type, answer_value, clarification, is_fact, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const a of backup.answers) {
+      insertAns.run(
+        String(a.id),
+        String(a.case_id),
+        String(a.question_id),
+        String(a.question_text),
+        String(a.layer),
+        String(a.answer_type),
+        String(a.answer_value),
+        String(a.clarification || ''),
+        Number(a.is_fact || 0),
+        String(a.updated_at)
+      );
+    }
+
+    const insertFnd = db.prepare(`
+      INSERT INTO findings (id, case_id, code, kind, title, description, source_ref, severity, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const f of backup.findings) {
+      insertFnd.run(
+        String(f.id),
+        String(f.case_id),
+        String(f.code),
+        String(f.kind),
+        String(f.title),
+        String(f.description),
+        String(f.source_ref),
+        String(f.severity),
+        String(f.created_at)
+      );
+    }
+
+    const insertAlt = db.prepare(`
+      INSERT INTO alternatives (
+        id, case_id, code, category, title, summary, pros_json, cons_json, risks_json,
+        impact_level, effort_qualitative, prerequisites_json, assumptions_json,
+        rationale, is_recommended, exception_justification, evidence_codes_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const alt of backup.alternatives) {
+      insertAlt.run(
+        String(alt.id),
+        String(alt.case_id),
+        String(alt.code),
+        String(alt.category),
+        String(alt.title),
+        String(alt.summary),
+        String(alt.pros_json),
+        String(alt.cons_json),
+        String(alt.risks_json),
+        String(alt.impact_level),
+        String(alt.effort_qualitative),
+        String(alt.prerequisites_json),
+        String(alt.assumptions_json),
+        String(alt.rationale),
+        Number(alt.is_recommended || 0),
+        String(alt.exception_justification || ''),
+        String(alt.evidence_codes_json)
+      );
+    }
+
+    const insertRev = db.prepare(`
+      INSERT INTO reviews (
+        id, case_id, reviewer_name, decision, comments, material_hash_at_review, is_invalidated, invalidation_reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const r of backup.reviews) {
+      insertRev.run(
+        String(r.id),
+        String(r.case_id),
+        String(r.reviewer_name),
+        String(r.decision),
+        String(r.comments),
+        String(r.material_hash_at_review),
+        Number(r.is_invalidated || 0),
+        String(r.invalidation_reason || ''),
+        String(r.created_at)
+      );
+    }
+
+    const insertAud = db.prepare(`
+      INSERT INTO audit_events (id, case_id, event_type, actor, details_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    for (const e of backup.auditEvents) {
+      insertAud.run(
+        String(e.id),
+        String(e.case_id),
+        String(e.event_type),
+        String(e.actor),
+        String(e.details_json),
+        String(e.created_at)
+      );
+    }
+
+    const insertUat = db.prepare(`
+      INSERT INTO uat_scenarios (
+        id, case_id, code, trace_req_id, trace_alt_id, trace_finding_id, title, scenario_type, preconditions, steps_json, expected_result, generated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const u of backup.uatScenarios) {
+      insertUat.run(
+        String(u.id),
+        String(u.case_id),
+        String(u.code),
+        String(u.trace_req_id),
+        String(u.trace_alt_id),
+        String(u.trace_finding_id),
+        String(u.title),
+        String(u.scenario_type),
+        String(u.preconditions),
+        String(u.steps_json),
+        String(u.expected_result),
+        String(u.generated_at)
+      );
+    }
+
+    db.exec('COMMIT');
+    return { restoredCases: backup.cases.length };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function getFdeIntegrations(): FdeIntegrationAdapterStatus[] {
   return [
     {

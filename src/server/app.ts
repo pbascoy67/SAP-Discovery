@@ -16,6 +16,7 @@ import {
   listKnowledgeCatalog,
   reopenCase,
   restoreDemoCases,
+  restoreWorkspaceBackup,
   seedInitialData,
   selectAlternative,
   submitReview,
@@ -106,10 +107,28 @@ export function createApp(options?: AppOptions) {
   const app = express();
   app.use(
     helmet({
-      contentSecurityPolicy: false
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"]
+        }
+      }
     })
   );
-  app.use(cors({ origin: true }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('Origen CORS no autorizado para instancia local'));
+      }
+    })
+  );
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -330,6 +349,27 @@ export function createApp(options?: AppOptions) {
     res.send(JSON.stringify(backup, null, 2));
   });
 
+  const BackupRestoreSchema = z.object({
+    schemaVersion: z.literal('1.0'),
+    cases: z.array(z.record(z.string(), z.unknown())),
+    answers: z.array(z.record(z.string(), z.unknown())),
+    findings: z.array(z.record(z.string(), z.unknown())),
+    alternatives: z.array(z.record(z.string(), z.unknown())),
+    reviews: z.array(z.record(z.string(), z.unknown())),
+    auditEvents: z.array(z.record(z.string(), z.unknown())),
+    uatScenarios: z.array(z.record(z.string(), z.unknown()))
+  });
+
+  app.post('/api/backup/restore', (req, res) => {
+    const parsed = BackupRestoreSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Formato de backup inválido', details: parsed.error.flatten() });
+      return;
+    }
+    const result = restoreWorkspaceBackup(db, parsed.data);
+    res.json({ message: 'Backup restaurado correctamente.', ...result });
+  });
+
   app.get('/favicon.ico', (_req, res) => {
     res.status(204).end();
   });
@@ -342,6 +382,18 @@ export function createApp(options?: AppOptions) {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'JSON malformado en el cuerpo de la petición' });
+      return;
+    }
+    if (err instanceof Error && err.message.includes('CORS')) {
+      res.status(403).json({ error: err.message });
+      return;
+    }
+    res.status(500).json({ error: 'Error interno controlado en el servidor local' });
+  });
 
   return app;
 }

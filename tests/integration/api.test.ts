@@ -161,5 +161,31 @@ describe('API e Integración SQLite', () => {
     const backupRes = await request(app).get('/api/backup');
     expect(backupRes.status).toBe(200);
     expect(backupRes.text).toContain('schemaVersion');
+
+    // Restaurar backup completo y validar rechazo de payload corrupto
+    const badBackup = await request(app).post('/api/backup/restore').send({ schemaVersion: '9.9' });
+    expect(badBackup.status).toBe(400);
+
+    const backupObj = JSON.parse(backupRes.text);
+    const okRestore = await request(app).post('/api/backup/restore').send(backupObj);
+    expect(okRestore.status).toBe(200);
+    expect(okRestore.body.restoredCases).toBeGreaterThanOrEqual(5);
+  });
+
+  it('F20: aplica seguridad de headers CSP, bloquea CORS externo y maneja JSON malformado', async () => {
+    const app = createApp({ dbPath });
+    const health = await request(app).get('/api/health');
+    expect(health.headers['content-security-policy']).toBeDefined();
+    expect(health.headers['x-content-type-options']).toBe('nosniff');
+
+    const evilCors = await request(app).get('/api/health').set('Origin', 'https://evil.example.com');
+    expect(evilCors.status).toBe(403);
+
+    const malformed = await request(app)
+      .post('/api/cases')
+      .set('Content-Type', 'application/json')
+      .send('{bad json');
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error).toContain('JSON malformado');
   });
 });

@@ -7,9 +7,11 @@ interface Props {
   selectedId: string | null;
   search: string;
   statusFilter: string;
+  moduleFilter: string;
   includeArchived: boolean;
   onSearchChange: (v: string) => void;
   onStatusFilterChange: (v: string) => void;
+  onModuleFilterChange: (v: string) => void;
   onIncludeArchivedChange: (v: boolean) => void;
   onSelectCase: (id: string) => void;
   onOpenNewCase: () => void;
@@ -29,9 +31,11 @@ export const CaseWorkspaceSidebar: React.FC<Props> = ({
   selectedId,
   search,
   statusFilter,
+  moduleFilter,
   includeArchived,
   onSearchChange,
   onStatusFilterChange,
+  onModuleFilterChange,
   onIncludeArchivedChange,
   onSelectCase,
   onOpenNewCase
@@ -99,6 +103,27 @@ export const CaseWorkspaceSidebar: React.FC<Props> = ({
           <Archive className="w-3.5 h-3.5" />
           Archivados
         </label>
+      </div>
+
+      <div>
+        <label htmlFor="module-filter" className="sr-only">
+          Filtrar por módulo SAP
+        </label>
+        <select
+          id="module-filter"
+          value={moduleFilter}
+          onChange={(e) => onModuleFilterChange(e.target.value)}
+          className="w-full text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+        >
+          <option value="ALL">Todos los módulos SAP</option>
+          <option value="SAP_HCM_PT">SAP HCM Tiempos (PT)</option>
+          <option value="SAP_HCM_PY">SAP HCM Nómina (PY)</option>
+          <option value="SF_EC">SuccessFactors EC</option>
+          <option value="SF_ECP">SuccessFactors ECP</option>
+          <option value="SF_TIME_OFF">SF Time Off</option>
+          <option value="SF_TIME_TRACKING">SF Time Tracking</option>
+          <option value="SAP_OTHER">Otro módulo</option>
+        </select>
       </div>
 
       <ul className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto pr-1" role="list">
