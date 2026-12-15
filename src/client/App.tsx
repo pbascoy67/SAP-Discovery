@@ -13,7 +13,8 @@ import {
   RotateCcw,
   ShieldAlert,
   Sparkles,
-  Sun
+  Sun,
+  Upload
 } from 'lucide-react';
 import type {
   AIProviderStatus,
@@ -350,6 +351,22 @@ export default function App() {
     await handleRunAiDiscovery();
   };
 
+  const handleRestoreBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const res = await api.restoreBackup(parsed);
+      await refreshAll();
+      showToast(res.message || 'Backup restaurado correctamente.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Archivo de backup JSON inválido.');
+    }
+  };
+
   const answerMap = new Map(detail?.answers.map((a) => [a.questionId, a]) || []);
 
   return (
@@ -435,6 +452,19 @@ export default function App() {
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Backup</span>
             </a>
+            <label
+              data-testid="restore-backup-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden md:inline">Restaurar Backup</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleRestoreBackupFile}
+                className="hidden"
+              />
+            </label>
             <button
               type="button"
               onClick={handleRestoreDemo}

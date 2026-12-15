@@ -197,5 +197,11 @@ export const api = {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  }
+  },
+
+  restoreBackup: (payload: unknown) =>
+    request<{ message: string; restoredCases?: number }>('/api/backup/restore', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };
